@@ -1,0 +1,10 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { SampleLibrary } from '../src/core/sample-library.mjs';
+import { renderScore } from '../src/core/renderer.mjs';
+import { encodeWav16 } from '../src/core/wav.mjs';
+const score = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const dur = score.duration || (Math.max(...score.notes.map(n => n.start + n.dur)) + 2.5);
+const lib = new SampleLibrary();
+const audio = renderScore({ mix: score.mix || 'modern', duration: dur, sampleRate: 44100, notes: score.notes }, { library: lib });
+writeFileSync(process.argv[3], encodeWav16(audio));
+console.log(JSON.stringify({ seconds: +dur.toFixed(1), peak: +audio.stats.peak.toFixed(3), rms: +audio.stats.rmsDb.toFixed(1), instruments: audio.stats.instruments }));

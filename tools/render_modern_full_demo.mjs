@@ -1,0 +1,35 @@
+import { SampleLibrary } from '../src/core/sample-library.mjs';
+import { renderScore } from '../src/core/renderer.mjs';
+import { encodeWav16 } from '../src/core/wav.mjs';
+import { writeFileSync } from 'node:fs';
+const lib = new SampleLibrary();
+const notes = [];
+const add = (inst, midi, start, dur, vel, pan, extra) => notes.push(Object.assign({ inst, midi, start, dur, vel, pan: pan || 0 }, extra || {}));
+const beat = 60 / 96, bar = beat * 4;
+for (let b = 0; b < 2; b++) {
+  const t = b * bar;
+  add('trapkit', 36, t, 0.12, 0.9, 0, { piece: 'kick' });
+  add('trapkit', 38, t + beat, 0.1, 0.8, 0.04, { piece: 'snare' });
+  add('trapkit', 60, t + 2.5 * beat, 0.08, 0.5, 0.1, { piece: 'clap' });
+  for (let k = 0; k < 8; k++) add('trapkit', 42, t + k * beat * 0.5, 0.05, 0.3, 0.2, { piece: 'hat' });
+  add('trapkit', 42, t + 3.5 * beat, 0.25, 0.35, 0.2, { piece: 'openhat' });
+  add('trapkit', 60, t + 3.75 * beat, 0.08, 0.4, -0.2, { piece: 'rim' });
+  add('trapkit', 60, t + 0.75 * beat, 0.3, 0.35, 0.3, { piece: 'cowbell' });
+  add('trapkit', 60, t + 2.25 * beat, 0.2, 0.4, -0.2, { piece: 'tomLow' });
+  add('trapkit', 60, t, 0.5, 0.5, -0.3, { piece: 'crash' });
+  add('trapkit', 36, t, 0.8, 0.8, 0, { piece: 'sub808' });
+  add('eight08', 38, t, bar * 0.9, 0.85, 0, {});
+  add('impact', 60, t, 1.2, 0.7, 0, {});
+}
+add('guzheng', 62, 2 * bar, 1.4, 0.8, -0.2, {});
+add('guzheng', 69, 2 * bar + 0.9, 1.4, 0.7, -0.2, {});
+add('xiao', 67, 3 * bar, 1.6, 0.7, -0.1, {});
+add('suona', 60, 4 * bar, 1.2, 0.8, 0.1, {});
+add('erhu', 64, 4 * bar + 0.8, 1.2, 0.7, -0.15, {});
+add('organ', 48, 2 * bar, 3.6, 0.5, 0, {});
+add('super', 72, 3.5 * bar, 1.2, 0.6, 0.1, {});
+add('braam', 48, 6 * bar, 1.6, 0.8, 0, {});
+add('riser', 60, 7 * bar, 2.0, 0.7, 0, {});
+const audio = renderScore({ mix: 'modern', duration: 9 * bar + 1, notes }, { library: lib });
+writeFileSync('out/modern_full_demo.wav', encodeWav16(audio));
+console.log(JSON.stringify({ instruments: audio.stats.instruments, peak: +audio.stats.peak.toFixed(3) }));

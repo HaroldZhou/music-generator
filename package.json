@@ -1,0 +1,20 @@
+{
+  "name": "music-generator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "真实乐器采样驱动的流行/交响音乐生成引擎",
+  "scripts": {
+    "render": "node src/index.mjs",
+    "render:pop": "node src/index.mjs pop",
+    "render:orch": "node src/index.mjs orch",
+    "verify": "node tools/verify.mjs out/pop.wav out/orchestra.wav",
+    "manifest": "python tools/build_manifest.py",
+    "samples": "python tools/import_vcsl.py && python tools/fetch_samples.py && python tools/build_manifest.py",
+    "theory": "node tools/verify_theory.mjs",
+    "audit": "node tools/audit_arrangement.mjs out/pop_arrangement.score.json"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0"
+  }
+}

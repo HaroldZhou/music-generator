@@ -1,0 +1,520 @@
+/**
+ * 乐器注册表 —— 引擎的唯一真源。
+ *
+ * 设计原则（与旧版彻底切割）：
+ *  1. 一个 id 就是一件真实乐器（或乐团声部），不再用 "pluck/arp/bell" 这类音色代号。
+ *  2. 每个乐器按 **技法**（长音/短音/拨弦）分组，每组指向一个采样 bank；
+ *     编曲时按音符时值自动选技法，短音不会再拿长音采样硬砍。
+ *  3. 每个技法可以有 **多个 zone**（按音域分区），高音用高音乐器、低音用低音乐器，
+ *     像真正的配器那样避免"一把小提琴硬拉低音 C"。
+ *  4. 采样缺失时才落到合成层（synth 类乐器本身就是纯合成）。
+ *
+ * 所有音高用 MIDI 号；音域取真实乐器的可奏范围。
+ */
+
+export const ART = {
+  LONG: 'long',    // 连奏长音：sus / susVib / arco
+  SHORT: 'short',  // 断奏：staccato / spiccato
+  PIZZ: 'pizz',    // 拨弦：pizzicato
+  HIT: 'hit',      // 敲击（打击乐）
+};
+
+/** @typedef {{ bank:string, lo:number, hi:number, gain?:number, tune?:number }} Zone */
+
+const S = (bank, lo, hi, gain = 1, transpose = 0) => ({ bank, lo, hi, gain, transpose });
+
+/**
+ * 流行组：按 Billboard 榜单曲目的编曲构成排序（鼓/贝斯/键盘/吉他/弦乐垫…），
+ * 采样全部为真实乐器录音。
+ */
+const POP = {
+  piano: {
+    group: 'pop', label: '三角钢琴', labelEn: 'Grand Piano', kind: 'sample',
+    articulations: { [ART.LONG]: [S('piano', 21, 108)] },
+    range: [21, 108], gain: 0.58, pan: -0.30, send: 0.20, release: 0.45, velCurve: 1.0,
+    note: 'VCSL Steinway B：42 根音 × 3 力度层 × 多 RR',
+  },
+  epiano: {
+    group: 'pop', label: '电钢琴', labelEn: 'FM Electric Piano', kind: 'sample',
+    articulations: { [ART.LONG]: [S('epiano', 24, 96)] },
+    range: [24, 96], gain: 0.55, pan: 0.02, send: 0.24, release: 0.4, velCurve: 0.9,
+    note: 'VCSL TX81Z FM Piano：22 根音 × 3 力度层',
+  },
+  guitar: {
+    group: 'pop', label: '原声拨弦吉他', labelEn: 'Acoustic Plucked', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('strum', 38, 74)],
+      [ART.SHORT]: [S('strum', 38, 74)],
+    },
+    range: [38, 86], gain: 0.46, pan: -0.46, send: 0.14, release: 0.25, velCurve: 1.1,
+    note: 'VCSL Strumstick 指弹：多根音 × 3 力度层（真实拨弦，音色近木吉他）',
+  },
+  bass: {
+    group: 'pop', label: '低音提琴 / 流行贝斯', labelEn: 'Bass', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('cbPizz', 24, 60)],
+      [ART.SHORT]: [S('cbPizz', 24, 60)],
+    },
+    range: [24, 62], gain: 0.54, pan: 0, send: 0.06, release: 0.12, velCurve: 1.0,
+    // 采样是低音提琴拨弦，低频体感靠一层正弦 sub 补齐（业界通行的 bass layer 做法）
+    layer: { type: 'sub', gain: 0.18, from: 0.5 },
+    note: 'VSCO Solo Contrabass Pizz + 正弦 sub 补 40–90Hz',
+  },
+  strings: {
+    group: 'pop', label: '弦乐组（流行垫）', labelEn: 'String Section', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vlnSus', 55, 100), S('vlaSus', 48, 79), S('vcSus', 36, 67)],
+      [ART.SHORT]: [S('vlnSpic', 55, 100), S('vlaSpic', 48, 79), S('vcSpic', 36, 67)],
+    },
+    range: [36, 100], gain: 0.44, pan: 0.34, send: 0.34, release: 0.5, velCurve: 0.85,
+    note: 'VSCO Violin/Viola/Cello Section 三区叠置，按音域自动分区',
+  },
+  brass: {
+    group: 'pop', label: '铜管组', labelEn: 'Brass Section', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('tptSus', 55, 88), S('hnSus', 41, 77), S('tbnSus', 40, 72)],
+      [ART.SHORT]: [S('tptStac', 55, 88), S('hnStac', 41, 77), S('tbnStac', 40, 72)],
+    },
+    range: [40, 88], gain: 0.42, pan: -0.14, send: 0.28, release: 0.3, velCurve: 0.9,
+    note: 'VSCO Trumpet / F Horn / Tenor Trombone',
+  },
+  harp: {
+    group: 'pop', label: '竖琴', labelEn: 'Concert Harp', kind: 'sample',
+    articulations: { [ART.LONG]: [S('harp', 24, 103)] },
+    range: [24, 103], gain: 0.5, pan: 0.16, send: 0.3, release: 0.6, velCurve: 1.0,
+    note: 'VCSL Concert Harp：23 根音 × f/mf',
+  },
+  glock: {
+    group: 'pop', label: '钟琴', labelEn: 'Glockenspiel', kind: 'sample',
+    articulations: { [ART.LONG]: [S('glock', 72, 108)] },
+    range: [72, 108], gain: 0.4, pan: 0.22, send: 0.34, release: 0.5, velCurve: 1.0,
+    note: 'VCSL Glockenspiel：7 根音 × soft/loud',
+  },
+  perc: {
+    group: 'pop', label: '打击点缀', labelEn: 'Percussion', kind: 'sample',
+    articulations: { [ART.HIT]: [S('tamb', 0, 127), S('shaker', 0, 127), S('claves', 0, 127)] },
+    range: [0, 127], gain: 0.32, pan: 0.46, send: 0.16, release: 0.05, velCurve: 1.0,
+    note: 'VCSL Tambourine / Shaker / Claves',
+  },
+};
+
+/**
+ * 交响组：按标准双管—三管编制逐声部建模。
+ * 弦乐分五部（含低音提琴），木管/铜管各按真实音域，打击乐用定音鼓+色彩打击。
+ */
+const ORCH = {
+  vln1: {
+    group: 'orch', label: '第一小提琴', labelEn: 'Violin I', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vlnSus', 55, 103)],
+      [ART.SHORT]: [S('vlnSpic', 55, 103)],
+      [ART.PIZZ]: [S('vlnPizz', 55, 103)],
+    },
+    range: [55, 103], gain: 0.42, pan: -0.32, send: 0.36, release: 0.55, velCurve: 0.85,
+    note: 'VSCO Violin Section（齐奏）',
+  },
+  vln2: {
+    group: 'orch', label: '第二小提琴', labelEn: 'Violin II', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vlnSus', 55, 100)],
+      [ART.SHORT]: [S('vlnSpic', 55, 100)],
+      [ART.PIZZ]: [S('vlnPizz', 55, 100)],
+    },
+    range: [55, 100], gain: 0.38, pan: -0.18, send: 0.36, release: 0.55, velCurve: 0.85,
+    note: 'VSCO Violin Section（齐奏）',
+  },
+  vla: {
+    group: 'orch', label: '中提琴', labelEn: 'Viola', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vlaSus', 48, 93)],
+      [ART.SHORT]: [S('vlaSpic', 48, 93)],
+      [ART.PIZZ]: [S('vlaPizz', 48, 93)],
+    },
+    range: [48, 93], gain: 0.4, pan: -0.04, send: 0.36, release: 0.55, velCurve: 0.85,
+    note: 'VSCO Viola Section（齐奏）',
+  },
+  vc: {
+    group: 'orch', label: '大提琴', labelEn: 'Cello', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vcSus', 36, 81)],
+      [ART.SHORT]: [S('vcSpic', 36, 81)],
+      [ART.PIZZ]: [S('vcPizz', 36, 81)],
+    },
+    range: [36, 81], gain: 0.46, pan: 0.14, send: 0.34, release: 0.5, velCurve: 0.9,
+    note: 'VSCO Cello Section（齐奏）',
+  },
+  cb: {
+    // 低音提琴独奏采样揉音很重，实测基频漂移 15% 以上（tools/probe.mjs 抓到的），
+    // 直接用会整条低音线走音。改用已验证音准的大提琴采样同音高顶替：
+    // 低音区两者音色几乎不可分辨，音准却是硬指标。
+    group: 'orch', label: '低音提琴', labelEn: 'Contrabass', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('vcSus', 28, 67)],
+      [ART.PIZZ]: [S('vcPizz', 28, 67)],
+    },
+    range: [28, 67], gain: 0.5, pan: 0.26, send: 0.24, release: 0.3, velCurve: 0.95,
+    note: '大提琴采样低八度（低音提琴采样音准不稳，已弃用）',
+  },
+  svln: {
+    group: 'orch', label: '独奏小提琴', labelEn: 'Solo Violin', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('svlnSus', 55, 103)],
+      [ART.PIZZ]: [S('svlnPizz', 55, 103)],
+    },
+    range: [55, 103], gain: 0.44, pan: -0.24, send: 0.4, release: 0.5, velCurve: 0.9,
+    note: 'VSCO Solo Violin（Arco Vib）',
+  },
+  fl: {
+    group: 'orch', label: '长笛', labelEn: 'Flute', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('flSus', 60, 96)],
+      [ART.SHORT]: [S('flStac', 60, 96)],
+    },
+    range: [60, 96], gain: 0.4, pan: -0.1, send: 0.38, release: 0.3, velCurve: 0.85,
+    note: 'VSCO Flute（susNV / stac）',
+  },
+  ob: {
+    group: 'orch', label: '双簧管', labelEn: 'Oboe', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('obSus', 58, 91)],
+      [ART.SHORT]: [S('obStac', 58, 91)],
+    },
+    range: [58, 91], gain: 0.38, pan: -0.02, send: 0.38, release: 0.28, velCurve: 0.9,
+    note: 'VSCO Oboe（Sus / Stacc）',
+  },
+  cl: {
+    group: 'orch', label: '单簧管', labelEn: 'Clarinet', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('clSus', 50, 94)],
+      [ART.SHORT]: [S('clStac', 50, 94)],
+    },
+    range: [50, 94], gain: 0.38, pan: 0.06, send: 0.36, release: 0.3, velCurve: 0.9,
+    note: 'VSCO Clarinet（susLong / stac）',
+  },
+  bsn: {
+    group: 'orch', label: '巴松', labelEn: 'Bassoon', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('bsnSus', 34, 75)],
+      [ART.SHORT]: [S('bsnStac', 34, 75)],
+    },
+    range: [34, 75], gain: 0.4, pan: 0.12, send: 0.34, release: 0.3, velCurve: 0.9,
+    note: 'VSCO Bassoon（sus / stac）',
+  },
+  picc: {
+    group: 'orch', label: '短笛', labelEn: 'Piccolo', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('piccSus', 74, 108)],
+      [ART.SHORT]: [S('piccStac', 74, 108)],
+    },
+    range: [74, 108], gain: 0.3, pan: -0.14, send: 0.4, release: 0.25, velCurve: 0.9,
+    note: 'VSCO Piccolo（Sus / Stac）',
+  },
+  hn: {
+    group: 'orch', label: '圆号', labelEn: 'Horn', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('hnSus', 41, 77)],
+      [ART.SHORT]: [S('hnStac', 41, 77)],
+    },
+    range: [41, 77], gain: 0.42, pan: 0.2, send: 0.4, release: 0.32, velCurve: 0.9,
+    note: 'VSCO F Horn（sus / stac）',
+  },
+  tpt: {
+    group: 'orch', label: '小号', labelEn: 'Trumpet', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('tptSus', 55, 86)],
+      [ART.SHORT]: [S('tptStac', 55, 86)],
+    },
+    range: [55, 86], gain: 0.42, pan: 0.3, send: 0.36, release: 0.26, velCurve: 0.95,
+    note: 'VSCO Trumpet（sus / stac）',
+  },
+  tbn: {
+    group: 'orch', label: '长号', labelEn: 'Trombone', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('tbnSus', 40, 72)],
+      [ART.SHORT]: [S('tbnStac', 40, 72)],
+    },
+    range: [40, 72], gain: 0.44, pan: 0.16, send: 0.34, release: 0.28, velCurve: 0.95,
+    note: 'VSCO Tenor Trombone（sus / stac）',
+  },
+  tuba: {
+    group: 'orch', label: '大号', labelEn: 'Tuba', kind: 'sample',
+    articulations: {
+      [ART.LONG]: [S('tubaSus', 26, 65)],
+      [ART.SHORT]: [S('tubaStac', 26, 65)],
+    },
+    range: [26, 65], gain: 0.48, pan: 0.3, send: 0.28, release: 0.28, velCurve: 0.95,
+    note: 'VSCO Tuba（sus / stac）',
+  },
+  timp: {
+    group: 'orch', label: '定音鼓', labelEn: 'Timpani', kind: 'sample',
+    articulations: { [ART.HIT]: [S('timpani', 38, 57)] },
+    range: [38, 57], gain: 0.6, pan: 0.1, send: 0.3, release: 0.1, velCurve: 1.1,
+    note: 'VCSL Timpani 1：v2/v3/v4 三层力度',
+  },
+  bd: {
+    group: 'orch', label: '大鼓', labelEn: 'Bass Drum', kind: 'sample',
+    articulations: { [ART.HIT]: [S('kick', 0, 127)] },
+    range: [0, 127], gain: 0.6, pan: 0.24, send: 0.26, release: 0.1, velCurve: 1.1,
+    note: 'VCSL Bass Drum 1',
+  },
+  snare: {
+    group: 'orch', label: '小鼓', labelEn: 'Snare Drum', kind: 'sample',
+    articulations: { [ART.HIT]: [S('snare', 0, 127)] },
+    range: [0, 127], gain: 0.5, pan: 0.06, send: 0.2, release: 0.08, velCurve: 1.1,
+    note: 'VCSL Snare Drum Modern 1',
+  },
+  cym: {
+    group: 'orch', label: '钹', labelEn: 'Cymbals', kind: 'sample',
+    articulations: { [ART.HIT]: [S('cymbal', 0, 127)] },
+    range: [0, 127], gain: 0.42, pan: -0.24, send: 0.3, release: 0.1, velCurve: 1.1,
+    note: 'VCSL Suspended Cymbal 1（hit）',
+  },
+  xyl: {
+    group: 'orch', label: '木琴', labelEn: 'Xylophone', kind: 'sample',
+    articulations: { [ART.LONG]: [S('xyl', 60, 108)] },
+    range: [60, 108], gain: 0.4, pan: -0.3, send: 0.24, release: 0.3, velCurve: 1.0,
+    note: 'VCSL Xylophone（硬槌）',
+  },
+  tubbell: {
+    group: 'orch', label: '管钟', labelEn: 'Tubular Bells', kind: 'sample',
+    articulations: { [ART.LONG]: [S('tubbell', 55, 96)] },
+    range: [55, 96], gain: 0.42, pan: 0.28, send: 0.42, release: 0.8, velCurve: 1.0,
+    note: 'VCSL Tubular Bells 1：pp/f/ff 多层',
+  },
+  tri: {
+    group: 'orch', label: '三角铁', labelEn: 'Triangle', kind: 'sample',
+    articulations: { [ART.HIT]: [S('tri', 0, 127)] },
+    range: [0, 127], gain: 0.3, pan: -0.2, send: 0.36, release: 0.1, velCurve: 1.0,
+    note: 'VCSL Triangles',
+  },
+  // ---- University of Iowa MIS（2014，ff 单层真实录音）----
+  bcl: {
+    group: 'orch', label: '低音单簧管', labelEn: 'Bass Clarinet', kind: 'sample',
+    articulations: { [ART.LONG]: [S('bcl', 37, 82)] },
+    range: [37, 82], gain: 0.4, pan: 0.06, send: 0.36, release: 0.3, velCurve: 0.9,
+    note: 'Iowa MIS（2014，ff 单层）',
+  },
+  btbn: {
+    group: 'orch', label: '低音长号', labelEn: 'Bass Trombone', kind: 'sample',
+    articulations: { [ART.LONG]: [S('btbn', 25, 51)] },
+    range: [25, 51], gain: 0.45, pan: 0.16, send: 0.34, release: 0.28, velCurve: 0.95,
+    note: 'Iowa MIS（2014，ff 单层）',
+  },
+  afl: {
+    group: 'orch', label: '中音长笛', labelEn: 'Alto Flute', kind: 'sample',
+    articulations: { [ART.LONG]: [S('afl', 55, 91)] },
+    range: [55, 91], gain: 0.38, pan: -0.12, send: 0.38, release: 0.3, velCurve: 0.85,
+    note: 'Iowa MIS（2014，ff 单层，含颤音）',
+  },
+  bfl: {
+    group: 'orch', label: '低音长笛', labelEn: 'Bass Flute', kind: 'sample',
+    articulations: { [ART.LONG]: [S('bfl', 48, 85)] },
+    range: [48, 85], gain: 0.4, pan: -0.06, send: 0.38, release: 0.32, velCurve: 0.85,
+    note: 'Iowa MIS（2014，ff 单层）',
+  },
+  marimba: {
+    group: 'orch', label: '马林巴', labelEn: 'Marimba', kind: 'sample',
+    articulations: { [ART.LONG]: [S('marimba', 36, 96)] },
+    range: [36, 96], gain: 0.42, pan: -0.18, send: 0.28, release: 0.6, velCurve: 1.0,
+    note: 'Iowa MIS（2014，ff 单层，yarn 槌）',
+  },
+  vibes: {
+    group: 'orch', label: '颤音琴', labelEn: 'Vibraphone', kind: 'sample',
+    articulations: { [ART.LONG]: [S('vibes', 36, 96)] },
+    range: [36, 96], gain: 0.4, pan: 0.12, send: 0.32, release: 0.5, velCurve: 1.0,
+    note: 'VCSL Vibraphone Hard Mallets（v2/v3 两层）',
+  },
+  gong: {
+    group: 'orch', label: '锣 / 大锣', labelEn: 'Gong', kind: 'sample',
+    articulations: { [ART.HIT]: [S('gong', 0, 127)] },
+    range: [0, 127], gain: 0.42, pan: 0.3, send: 0.4, release: 0.2, velCurve: 1.1,
+    note: 'VCSL Gong 1（p/fff 两层）',
+  },
+  crotales: {
+    group: 'orch', label: '古钹', labelEn: 'Crotales', kind: 'sample',
+    articulations: { [ART.HIT]: [S('crotales', 84, 108)] },
+    range: [84, 108], gain: 0.34, pan: -0.22, send: 0.36, release: 0.1, velCurve: 1.0,
+    note: 'Iowa MIS（2014，ff）',
+  },
+  egtr: {
+    group: 'pop', label: '电吉他', labelEn: 'Electric Guitar', kind: 'sample',
+    articulations: { [ART.LONG]: [S('egtr', 40, 88)] },
+    range: [40, 88], gain: 0.42, pan: -0.32, send: 0.2, release: 0.28, velCurve: 0.9,
+    note: 'Karoryfer ShinyGuitar electric（vl1–vl4 四层，CC0）',
+  },
+  ebass: {
+    group: 'pop', label: '电贝斯', labelEn: 'Electric Bass', kind: 'sample',
+    articulations: { [ART.LONG]: [S('ebass', 28, 60)] },
+    range: [28, 60], gain: 0.52, pan: 0, send: 0.05, release: 0.15, velCurve: 1.0,
+    note: 'Karoryfer Growlybass sustain（pp/p/f/ff 四层，CC0）',
+  },
+};
+
+/** 合成器：流行组里采样无法覆盖的电子音色，参数按目标音色的频谱特征给。 */
+const SYNTH = {
+  pad: {
+    group: 'pop', label: '合成垫', labelEn: 'Synth Pad', kind: 'synth',
+    synth: { osc: ['sawtooth', 'sawtooth', 'triangle'], detune: [-9, 0, 8], attack: 0.55, decay: 0.8,
+      sustain: 0.75, release: 1.1, cutoff: 1400, cutoffEnv: 1.35, q: 0.7, unison: 2, spread: 12, width: 0.8 },
+    range: [36, 96], gain: 0.20, pan: -0.06, send: 0.45, release: 1.1, velCurve: 0.7,
+    note: '三振荡器失谐 + 低通包络',
+  },
+  lead: {
+    group: 'pop', label: '合成主音', labelEn: 'Synth Lead', kind: 'synth',
+    synth: { osc: ['sawtooth', 'square'], detune: [0, 7], attack: 0.012, decay: 0.22,
+      sustain: 0.62, release: 0.22, cutoff: 2600, cutoffEnv: 1.5, q: 1.1, drive: 0.25, width: 0.35 },
+    range: [48, 96], gain: 0.22, pan: 0.16, send: 0.3, release: 0.22, velCurve: 1.0,
+    note: '锯齿+方波，软削波增谐波',
+  },
+  synthbass: {
+    group: 'pop', label: '合成贝斯', labelEn: 'Synth Bass', kind: 'synth',
+    synth: { osc: ['sine', 'sawtooth'], detune: [0, 0], attack: 0.006, decay: 0.28,
+      sustain: 0.55, release: 0.09, cutoff: 420, cutoffEnv: 2.0, q: 0.9, drive: 0.3, width: 0 },
+    range: [24, 60], gain: 0.3, pan: 0, send: 0.05, release: 0.1, velCurve: 1.0,
+    note: '正弦主体 + 锯齿谐波 + 低通包络',
+  },
+};
+
+/** 套鼓：每件鼓独立电平/声像/发送，采样取自 VCSL 现代鼓与镲。 */
+const DRUMS = {
+  drums: {
+    group: 'pop', label: '套鼓', labelEn: 'Drum Kit', kind: 'drumkit',
+    range: [0, 127], gain: 0.9, pan: 0, send: 0.1, release: 0.05, velCurve: 1.1,
+    pieces: {
+      kick:   { bank: 'kick',   gain: 0.84, pan: 0,     send: 0.03, tune: 0 },
+      snare:  { bank: 'snare',  gain: 0.78, pan: 0.06,  send: 0.12, tune: 0 },
+      hat:    { bank: 'hihat',  gain: 0.52, pan: 0.26,  send: 0.08, tune: 0, variant: 'closed' },
+      tomLow: { bank: 'tom',    gain: 0.62, pan: -0.22, send: 0.14, tune: -5 },
+      tomMid: { bank: 'tom',    gain: 0.60, pan: 0.02,  send: 0.14, tune: 0 },
+      tomHigh:{ bank: 'tom',    gain: 0.58, pan: 0.22,  send: 0.14, tune: 4 },
+      crash:  { bank: 'cymbal', gain: 0.46, pan: -0.3,  send: 0.22, tune: 0 },
+      ride:   { bank: 'cymbal', gain: 0.40, pan: 0.3,   send: 0.18, tune: 7, variant: 'bell' },
+      perc:   { bank: 'tamb',   gain: 0.32, pan: 0.26,  send: 0.16, tune: 0 },
+    },
+    note: 'VCSL Kick/Snare/Tom/HiHat/Cymbal + Tambourine',
+  },
+};
+
+/** 现代电子/影视音色：808 低音、supersaw、FX（程序化，无采样）。 */
+const MODERN = {
+  eight08: {
+    group: 'pop', label: '808 低音', labelEn: '808 Bass', kind: 'synth808',
+    synth: { pitchDrop: 24, pitchTime: 0.06, drive: 0.4, click: 0.25, release: 0.35, attack: 0.004 },
+    range: [24, 48], gain: 0.32, pan: 0, send: 0.06, velCurve: 1.0,
+    note: 'sin 音高下滑 + click + tanh 饱和（程序化 808）',
+  },
+  super: {
+    group: 'pop', label: 'Supersaw 主音', labelEn: 'Supersaw', kind: 'synth',
+    synth: { osc: ['sawtooth'], detune: [-9, 0, 9], unison: 5, spread: 12, attack: 0.01, decay: 0.25, sustain: 0.6, release: 0.18, cutoff: 3200, cutoffEnv: 1.4, drive: 0.25 },
+    range: [48, 96], gain: 0.24, pan: 0.08, send: 0.28, release: 0.18, velCurve: 1.0,
+    note: '5 振荡器失谐 + 滤波 + 软削波',
+  },
+  riser: {
+    group: 'pop', label: 'Riser 升频', labelEn: 'Riser', kind: 'fx',
+    fx: { type: 'riser', dur: 2.0, low: 200, oct: 7.5 }, range: [0, 127],
+    gain: 0.34, pan: 0, send: 0.5, release: 2.0,
+  },
+  impact: {
+    group: 'pop', label: 'Impact 撞击', labelEn: 'Impact', kind: 'fx',
+    fx: { type: 'impact', dur: 1.2, f0: 70 }, range: [0, 127],
+    gain: 0.4, pan: 0, send: 0.4, release: 1.2,
+  },
+  braam: {
+    group: 'pop', label: 'Braam 铜管撞', labelEn: 'Braam', kind: 'fx',
+    fx: { type: 'braam', dur: 1.6, f0: 55, cutoff: 520 }, range: [0, 127],
+    gain: 0.36, pan: 0, send: 0.4, release: 1.6,
+  },
+};
+
+/** 国风/现代鼓机/管风琴（CC0 采样） */
+const WORLD = {
+  guzheng: {
+    group: 'pop', label: '古筝', labelEn: 'Guzheng', kind: 'sample',
+    articulations: { [ART.LONG]: [S('guzheng', 38, 86)] },
+    range: [38, 86], gain: 0.42, pan: -0.22, send: 0.3, release: 0.6, velCurve: 1.0,
+  },
+  xiao: {
+    group: 'pop', label: '箫', labelEn: 'Xiao', kind: 'sample',
+    articulations: { [ART.LONG]: [S('xiao', 42, 72)] },
+    range: [42, 72], gain: 0.34, pan: -0.12, send: 0.4, release: 0.32, velCurve: 0.9,
+  },
+  suona: {
+    group: 'pop', label: '唢呐', labelEn: 'Suona', kind: 'sample',
+    articulations: { [ART.LONG]: [S('suona', 46, 77)] },
+    range: [46, 77], gain: 0.38, pan: 0.12, send: 0.35, release: 0.25, velCurve: 0.95,
+  },
+  erhu: {
+    group: 'pop', label: '二胡', labelEn: 'Erhu', kind: 'sample',
+    articulations: { [ART.LONG]: [S('erhu', 55, 84)] },
+    range: [55, 84], gain: 0.4, pan: -0.15, send: 0.35, release: 0.4, velCurve: 0.9,
+  },
+  organ: {
+    group: 'orch', label: '管风琴', labelEn: 'Pipe Organ', kind: 'sample',
+    articulations: { [ART.LONG]: [S('organ', 24, 84)] },
+    range: [24, 84], gain: 0.4, pan: 0, send: 0.45, release: 0.5, velCurve: 0.9,
+  },
+  trapkit: {
+    group: 'pop', label: 'Trap 鼓机', labelEn: 'Trap Kit', kind: 'drumkit',
+    range: [0, 127], gain: 0.8, pan: 0, send: 0.1, release: 0.05, velCurve: 1.1,
+    pieces: {
+      kick:    { bank: 'tk_kick',    gain: 0.9,  pan: 0,     send: 0.02 },
+      snare:   { bank: 'tk_snare',   gain: 0.8,  pan: 0.04,  send: 0.1 },
+      clap:    { bank: 'tk_clap',    gain: 0.75, pan: 0.06,  send: 0.12 },
+      hat:     { bank: 'tk_hat',     gain: 0.45, pan: 0.24,  send: 0.06 },
+      openhat: { bank: 'tk_openhat', gain: 0.4,  pan: 0.2,   send: 0.08 },
+      rim:     { bank: 'tk_rim',     gain: 0.5,  pan: -0.2,  send: 0.08 },
+      cowbell: { bank: 'tk_cowbell', gain: 0.4,  pan: 0.3,   send: 0.1 },
+      tomLow:  { bank: 'tk_tom',     gain: 0.6,  pan: -0.2,  send: 0.12 },
+      crash:   { bank: 'tk_crash',   gain: 0.45, pan: -0.3,  send: 0.2 },
+      sub808:  { bank: 'tk_808',     gain: 0.8,  pan: 0,     send: 0.02 },
+    },
+  },
+};
+
+const KEYS = {
+  prepiano: {
+    group: 'pop', label: 'Prepared 钢琴', labelEn: 'Prepared Piano', kind: 'sample',
+    articulations: { [ART.LONG]: [S('prepiano', 21, 108)] },
+    range: [21, 108], gain: 0.4, pan: -0.1, send: 0.25, release: 0.5, velCurve: 0.9,
+  },
+  wurli: {
+    group: 'pop', label: 'Wurlitzer 电钢', labelEn: 'Wurlitzer', kind: 'sample',
+    articulations: { [ART.LONG]: [S('wurli', 21, 96)] },
+    range: [21, 96], gain: 0.42, pan: -0.06, send: 0.25, release: 0.3, velCurve: 0.95,
+  },
+  cp80: {
+    group: 'pop', label: 'CP80 电钢', labelEn: 'CP80', kind: 'sample',
+    articulations: { [ART.LONG]: [S('cp80', 24, 96)] },
+    range: [24, 96], gain: 0.42, pan: 0.08, send: 0.25, release: 0.3, velCurve: 0.95,
+  },
+};
+
+export const INSTRUMENTS = { ...POP, ...ORCH, ...SYNTH, ...MODERN, ...WORLD, ...KEYS, ...DRUMS };
+
+export const INSTRUMENT_IDS = Object.keys(INSTRUMENTS);
+
+/** 编制分组，供编曲器与文档共用 */
+export const GROUPS = {
+  pop: ['piano', 'epiano', 'guitar', 'bass', 'ebass', 'egtr', 'strings', 'brass', 'harp', 'glock', 'pad', 'lead', 'synthbass', 'eight08', 'super', 'riser', 'impact', 'braam', 'guzheng', 'xiao', 'suona', 'erhu', 'trapkit', 'prepiano', 'wurli', 'cp80', 'drums', 'perc'],
+  orch: ['vln1', 'vln2', 'vla', 'vc', 'cb', 'svln', 'fl', 'ob', 'cl', 'bsn', 'picc', 'hn', 'tpt', 'tbn', 'tuba', 'timp', 'bd', 'snare', 'cym', 'xyl', 'tubbell', 'tri', 'bcl', 'btbn', 'afl', 'bfl', 'marimba', 'vibes', 'gong', 'crotales'],
+};
+
+/** 混音总线预设：流行更紧、交响更宽更长混响 */
+export const MIX = {
+  pop: {
+    reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9 },
+    master: { drive: 0.15, ceiling: 0.94, width: 1.25, targetLufs: -14 },
+  },
+  modern: {
+    reverb: { seconds: 1.8, decay: 2.8, preDelay: 0.018, mix: 0.20, width: 0.95 },
+    master: { drive: 0.15, ceiling: 0.91, width: 1.0, targetLufs: -14 },
+  },
+  wide: {
+    reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0 },
+    master: { drive: 0.12, ceiling: 0.91, width: 1.8, targetLufs: -14 },
+  },
+  orch: {
+    reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0 },
+    master: { drive: 0.06, ceiling: 0.92, width: 1.35, targetLufs: -18 },
+  },
+};

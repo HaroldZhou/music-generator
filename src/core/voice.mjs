@@ -1,0 +1,423 @@
+/**
+ * 单音发声器：把「一个音符」变成 PCM 写进总线。
+ *
+ * 两条路径：
+ *  - 采样：就近根音重采样（4 点 Hermite，变调 <2 半音时几乎无染色）
+ *          + 力度层增益 + 超长音符循环 + 松键释放 + 等功率声像；
+ *  - 合成：多振荡器失谐 + 低通包络 + 软削波，只给 pad/lead/synthbass 与采样缺失时兜底。
+ *
+ * 采样优先是硬规则：真实乐器的起音噪声、弓擦、气声不可能用振荡器补出来，
+ * 合成层只在低音体感（bass 的 sub）这类"物理上采样给不了"的地方叠加。
+ */
+import { INSTRUMENTS, ART } from '../config/instruments.mjs';
+
+const TWO_PI = Math.PI * 2;
+
+/** 确定性噪声（用于 FX/808 click；同输入同输出） */
+function noiseAt(i) {
+  const x = Math.sin(i * 12.9898) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+/** 等功率声像 */
+function panGains(pan) {
+  const p = Math.max(-1, Math.min(1, pan));
+  const a = (p + 1) * Math.PI * 0.25;
+  return [Math.cos(a), Math.sin(a)];
+}
+
+/** 4 点 Hermite 插值 */
+function hermite(y0, y1, y2, y3, t) {
+  const c0 = y1;
+  const c1 = 0.5 * (y2 - y0);
+  const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
+  const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+  return ((c3 * t + c2) * t + c1) * t + c0;
+}
+
+/**
+ * 选技法：短音符用断奏采样，长音符用连奏采样。
+ * 这是"短音不再拿长音硬砍"的关键——旧版所有音共用一个长采样，
+ * 快节奏段落全是拖泥带水的尾巴。
+ */
+export function chooseArticulation(def, dur, explicit) {
+  if (explicit && def.articulations[explicit]) return explicit;
+  const arts = def.articulations;
+  if (def.kind === 'drumkit') return ART.HIT;
+  if (arts[ART.HIT] && !arts[ART.LONG]) return ART.HIT;
+  if (arts[ART.SHORT] && dur <= 0.32) return ART.SHORT;
+  if (arts[ART.PIZZ] && dur <= 0.22) return ART.PIZZ;
+  if (arts[ART.LONG]) return ART.LONG;
+  if (arts[ART.SHORT]) return ART.SHORT;
+  return Object.keys(arts)[0];
+}
+
+/** 在 zone 列表里按音高挑最贴合的区（音域最窄且包含该音，否则最近） */
+export function pickZone(zones, midi) {
+  if (!zones || !zones.length) return null;
+  let best = null;
+  let bestScore = Infinity;
+  for (const z of zones) {
+    const inside = midi >= z.lo && midi <= z.hi;
+    const dist = inside ? 0 : Math.min(Math.abs(midi - z.lo), Math.abs(midi - z.hi));
+    // 包含该音优先；同为包含时取音域更窄的（更专精的乐器）
+    const score = dist * 1000 + (inside ? (z.hi - z.lo) * 0.01 : 500);
+    if (score < bestScore) { bestScore = score; best = z; }
+  }
+  return best;
+}
+
+/**
+ * 采样重采样进总线。
+ * @param {Float32Array[]} out 目标立体声总线
+ * @param {Float32Array[]} send 混响发送总线
+ */
+function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) {
+  const { data, ratio, gain } = sample;
+  const srcRate = data.sampleRate;
+  const step = ratio * (srcRate / sr);
+  const startSamp = Math.round(note.start * sr);
+  const srcLen = data.length;
+
+  // 采样尾部保留自然衰减；松键后再放 release 秒
+  const relSamp = Math.round((note.release != null ? note.release : (def.release || 0.2)) * sr);
+  // dur<=0 表示"让采样自然衰减"（鼓/镲的 one-shot 行为）：
+  // 镲片 1.5s 的尾音不该被 0.3s 的音符时值砍掉。
+  const natural = !(note.dur > 0);
+  const durSamp = natural
+    ? Math.ceil(srcLen / Math.max(step, 1e-6))
+    : Math.max(1, Math.round(note.dur * sr));
+  const endSamp = Math.min(total, startSamp + durSamp + (natural ? 0 : relSamp));
+  if (startSamp >= total) return;
+
+  // 超长音符：循环采样中段（真实采样器做法），否则线性播完。
+  // 打击乐是 one-shot，绝不循环。
+  const needLoop = !natural && durSamp > srcLen * 0.9;
+  const loopS = needLoop ? Math.floor(srcLen * 0.42) : 0;
+  const loopE = needLoop ? Math.floor(srcLen * 0.86) : srcLen - 1;
+  const xfade = 64;
+
+  const vel = note.vel != null ? note.vel : 0.7;
+  const vcurve = def.velCurve || 1;
+  const amp = def.gain * (zone.gain || 1) * gain * Math.pow(vel, vcurve) * gainScale;
+  // 声像：乐器默认位置为主，编曲器给的 pan 只当 ±0.4 的偏移量，
+  // 避免编曲层的粗略声像把注册表里精心摆好的声部位置冲掉。
+  const panOff = note.pan != null ? note.pan * 0.4 : 0;
+  const [gl, gr] = panGains((def.pan || 0) + panOff);
+
+  // 起音去爆音：极短淡入（采样本身已有 attack，不能再用长包络）
+  const fadeIn = note.legato ? Math.max(4, Math.round(sr * 0.002)) : Math.max(8, Math.round(sr * 0.0015));
+  const chL = data.channels[0];
+  const chR = data.channels[1] || data.channels[0];
+
+  // 音分微调（通鼓/镲的 tune 靠它区分不同鼓件）
+  const stepAdj = note.cents ? step * Math.pow(2, note.cents / 1200) : step;
+  let pos = note.attackSkip ? Math.floor(note.attackSkip * srcRate) : 0;
+  const vibDepth = note.vibDepth || 0, vibRate = note.vibRate || 5, vibDelay = note.vibDelay || 0;
+  const glideFrom = note.glideFrom || 0, glideTime = Math.max(1e-3, note.glideTime || 0.08);
+
+  let i = 0;
+  const n = endSamp - startSamp;
+  const relStart = natural ? n : durSamp;   // 松键点（相对本音）；natural 时不释放
+  for (let k = 0; k < n; k++) {
+    const t = k / sr;
+    const idx = Math.floor(pos);
+    if (idx >= srcLen - 2) break;
+    const f = pos - idx;
+    const i0 = idx > 0 ? idx - 1 : 0;
+    const i1 = idx;
+    const i2 = idx + 1 < srcLen ? idx + 1 : srcLen - 1;
+    const i3 = idx + 2 < srcLen ? idx + 2 : srcLen - 1;
+    let l = hermite(chL[i0], chL[i1], chL[i2], chL[i3], f);
+    let r = hermite(chR[i0], chR[i1], chR[i2], chR[i3], f);
+
+    // 包络：起音淡入 + 松键余弦释放
+    let env = 1;
+    if (k < fadeIn) env = k / fadeIn;
+    if (k > relStart) {
+      const t = (k - relStart) / Math.max(1, relSamp);
+      if (t >= 1) break;
+      env *= Math.cos(t * Math.PI * 0.5);
+    }
+
+    const o = startSamp + k;
+    if (o >= total) break;
+    const a = amp * env;
+    out[0][o] += l * a * gl;
+    out[1][o] += r * a * gr;
+    if (def.send) {
+      send[0][o] += l * a * def.send;
+      send[1][o] += r * a * def.send;
+    }
+
+    const vibEnv = vibDepth > 0 ? Math.min(1, Math.max(0, (t - vibDelay) / 0.25)) : 0;
+    const cents = glideFrom * Math.exp(-t / glideTime) + vibDepth * vibEnv * Math.sin(TWO_PI * vibRate * t);
+    pos += stepAdj * Math.pow(2, cents / 1200);
+    if (needLoop && pos >= loopE) {
+      pos -= (loopE - loopS);
+      // 循环点 64 样本线性淡入，避免接缝咔哒
+      for (let w = 0; w < xfade && k + 1 + w < n; w++) {
+        const ww = w / xfade;
+        const oo = startSamp + k + 1 + w;
+        if (oo >= total) break;
+        const ii = Math.floor(pos) + w;
+        if (ii >= srcLen - 1) break;
+        const ll = chL[ii] * ww, rr = chR[ii] * ww;
+        out[0][oo] += ll * amp * gl;
+        out[1][oo] += rr * amp * gr;
+      }
+    }
+    i++;
+  }
+}
+
+/** 合成发声：多振荡器 + 低通包络 + 软削波 */
+function renderSynth(out, send, sr, total, note, def, gainScale) {
+  const p = def.synth;
+  const startSamp = Math.round(note.start * sr);
+  const durSamp = Math.max(1, Math.round(note.dur * sr));
+  const relSamp = Math.round((p.release || def.release || 0.2) * sr);
+  const endSamp = Math.min(total, startSamp + durSamp + relSamp);
+  if (startSamp >= total) return;
+
+  const vel = note.vel != null ? note.vel : 0.7;
+  const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale;
+  const [gl, gr] = panGains(note.pan != null ? note.pan : (def.pan || 0));
+  const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
+
+  const oscs = p.osc || ['sawtooth'];
+  const detunes = p.detune || oscs.map(() => 0);
+  const unison = p.unison || 1;
+  const spread = p.spread || 0;
+  const phases = [];
+  const freqs = [];
+  for (let u = 0; u < unison; u++) {
+    for (let o = 0; o < oscs.length; o++) {
+      const d = (detunes[o] || 0) + (unison > 1 ? (u - (unison - 1) / 2) * spread : 0);
+      freqs.push({ f: f0 * Math.pow(2, d / 1200), type: oscs[o], side: u % 2 });
+      phases.push(Math.random());
+    }
+  }
+  const norm = 1 / Math.sqrt(freqs.length);
+
+  // 一阶低通状态（左右各一）
+  let lpL = 0, lpR = 0;
+  const nyq = sr * 0.45;
+  const atk = Math.max(1, Math.round((p.attack || 0.01) * sr));
+  const dec = Math.max(1, Math.round((p.decay || 0.2) * sr));
+  const sus = p.sustain != null ? p.sustain : 0.7;
+
+  const n = endSamp - startSamp;
+  for (let k = 0; k < n; k++) {
+    const t = k / sr;
+    // 包络
+    let env;
+    if (k < atk) env = k / atk;
+    else if (k < atk + dec) env = 1 - (1 - sus) * ((k - atk) / dec);
+    else env = sus;
+    if (k > durSamp) {
+      const rt = (k - durSamp) / Math.max(1, relSamp);
+      if (rt >= 1) break;
+      env *= Math.cos(rt * Math.PI * 0.5);
+    }
+    // 滤波包络
+    const cut = Math.min(nyq, (p.cutoff || 2000) * (1 + (p.cutoffEnv || 1) * Math.exp(-t * 6)));
+
+    let sL = 0, sR = 0;
+    for (let v = 0; v < freqs.length; v++) {
+      const ph = phases[v] + freqs[v].f * t;
+      const frac = ph - Math.floor(ph);
+      let w;
+      switch (freqs[v].type) {
+        case 'square': w = frac < 0.5 ? 1 : -1; break;
+        case 'triangle': w = 4 * Math.abs(frac - 0.5) - 1; break;
+        case 'sawtooth': w = 2 * frac - 1; break;
+        default: w = Math.sin(TWO_PI * frac);
+      }
+      const sg = freqs[v].side ? 1 : -1;
+      sL += w * (1 - sg * 0.25);
+      sR += w * (1 + sg * 0.25);
+    }
+    sL *= norm; sR *= norm;
+
+    const a = 1 - Math.exp(-TWO_PI * cut / sr);
+    lpL += a * (sL - lpL);
+    lpR += a * (sR - lpR);
+
+    let yL = lpL, yR = lpR;
+    if (p.drive) {
+      const d = 1 + p.drive * 6;
+      yL = Math.tanh(yL * d) / Math.tanh(d);
+      yR = Math.tanh(yR * d) / Math.tanh(d);
+    }
+    const g = amp * env;
+    const o = startSamp + k;
+    out[0][o] += yL * g * gl;
+    out[1][o] += yR * g * gr;
+    if (def.send) {
+      send[0][o] += yL * g * def.send;
+      send[1][o] += yR * g * def.send;
+    }
+  }
+}
+
+/** 低音 sub 叠加层：正弦跟音高，只补基频体感 */
+function renderSubLayer(out, sr, total, note, def, gainScale) {
+  const cfg = def.layer;
+  if (!cfg || cfg.type !== 'sub') return;
+  const startSamp = Math.round(note.start * sr);
+  const durSamp = Math.round(note.dur * sr);
+  const end = Math.min(total, startSamp + durSamp);
+  if (startSamp >= total) return;
+  const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
+  const amp = cfg.gain * def.gain * gainScale * (note.vel != null ? note.vel : 0.7);
+  const atk = Math.max(1, Math.round(0.008 * sr));
+  const rel = Math.max(1, Math.round(0.06 * sr));
+  for (let k = startSamp; k < end; k++) {
+    const i = k - startSamp;
+    let env = 1;
+    if (i < atk) env = i / atk;
+    if (k > end - rel) env *= Math.max(0, (end - k) / rel);
+    const y = Math.sin(TWO_PI * f0 * (i / sr)) * amp * env;
+    out[0][k] += y;
+    out[1][k] += y;
+  }
+}
+
+
+/** 808 低音：正弦 + 音高下滑 + click + 饱和 */
+function render808(out, send, sr, total, note, def, gainScale) {
+  const p = def.synth || {};
+  const start = Math.round(note.start * sr);
+  const dur = Math.max(0.05, note.dur || 0.4);
+  const rel = p.release != null ? p.release : (def.release || 0.25);
+  const end = Math.min(total, start + Math.round((dur + rel) * sr));
+  if (start >= total) return;
+  const vel = note.vel != null ? note.vel : 0.8;
+  const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale;
+  const [gl, gr] = panGains(note.pan != null ? note.pan : (def.pan || 0));
+  const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
+  const drop = p.pitchDrop != null ? p.pitchDrop : 24;
+  const pt = Math.max(1e-3, p.pitchTime || 0.06);
+  const drive = 1 + (p.drive || 0.4) * 3;
+  const norm = Math.tanh(drive);
+  let phase = 0;
+  for (let k = 0; k < end - start; k++) {
+    const t = k / sr;
+    const f = f0 * Math.pow(2, (drop / 12) * Math.exp(-t / pt));
+    phase += TWO_PI * f / sr;
+    let y = Math.sin(phase);
+    const click = noiseAt(k * 1.7) * Math.exp(-t * 160) * (p.click != null ? p.click : 0.25);
+    y = Math.tanh((y + click) * drive) / norm;
+    let env = 1;
+    if (t < 0.004) env = t / 0.004;
+    if (t > dur) { const rt = (t - dur) / Math.max(1e-3, rel); if (rt >= 1) break; env *= Math.cos(rt * Math.PI * 0.5); }
+    const o = start + k, a = amp * env;
+    out[0][o] += y * a * gl; out[1][o] += y * a * gr;
+    if (def.send) { send[0][o] += y * a * def.send; send[1][o] += y * a * def.send; }
+  }
+}
+
+/** FX：riser / impact / braam */
+function renderFx(out, send, sr, total, note, def, gainScale) {
+  const cfg = def.fx || {};
+  const start = Math.round(note.start * sr);
+  const dur = Math.max(0.1, note.dur || 1);
+  const end = Math.min(total, start + Math.round(dur * sr));
+  if (start >= total) return;
+  const vel = note.vel != null ? note.vel : 0.8;
+  const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale;
+  const [gl, gr] = panGains(note.pan != null ? note.pan : (def.pan || 0));
+  let lp = 0, phase = 0;
+  for (let k = 0; k < end - start; k++) {
+    const t = k / sr, u = Math.min(1, t / dur);
+    let env = Math.min(1, u / 0.08) * (u > 0.92 ? (1 - u) / 0.08 : 1);
+    let x = 0;
+    if (cfg.type === 'riser') {
+      const cut = (cfg.low || 200) * Math.pow(2, (cfg.oct || 7) * u);
+      const a = 1 - Math.exp(-TWO_PI * Math.min(sr * 0.45, cut) / sr);
+      lp += a * (noiseAt(k * 1.3) - lp);
+      x = lp * (0.25 + u);
+    } else if (cfg.type === 'impact') {
+      const f = (cfg.f0 || 70) * Math.exp(-u * 3);
+      phase += TWO_PI * f / sr;
+      x = Math.sin(phase) * Math.exp(-u * 5) + noiseAt(k * 1.9) * Math.exp(-u * 30) * 0.4;
+    } else if (cfg.type === 'braam') {
+      const f0 = cfg.f0 || 55;
+      phase += TWO_PI * f0 / sr;
+      const s = 2 * ((phase / TWO_PI) % 1) - 1;
+      const s2 = 2 * ((phase * 2 / TWO_PI) % 1) - 1;
+      const s3 = 2 * ((phase * 3 / TWO_PI) % 1) - 1;
+      const raw = (s + s2 * 0.5 + s3 * 0.33) / 1.8;
+      const cut = (cfg.cutoff || 500) * (1 + 2 * Math.exp(-u * 4));
+      const a = 1 - Math.exp(-TWO_PI * cut / sr);
+      lp += a * (raw - lp);
+      x = Math.tanh(lp * 2.2) / Math.tanh(2.2);
+    }
+    const o = start + k, a2 = amp * env;
+    out[0][o] += x * a2 * gl; out[1][o] += x * a2 * gr;
+    if (def.send) { send[0][o] += x * a2 * def.send; send[1][o] += x * a2 * def.send; }
+  }
+}
+
+/**
+ * 渲染一个音符。
+ * @param {{sr:number, total:number, lib:any}} ctx
+ * @param {{inst:string, midi:number, start:number, dur:number, vel?:number, pan?:number,
+ *          art?:string, cents?:number, piece?:string}} note
+ */
+export function renderNote(ctx, note) {
+  const def = INSTRUMENTS[note.inst];
+  if (!def) return;
+  const { sr, total, lib } = ctx;
+
+  if (def.kind === 'drumkit') {
+    const piece = def.pieces[note.piece || 'kick'];
+    if (!piece) return;
+    const hit = lib.pickHit(piece.bank, note.vel != null ? note.vel : 0.85, piece.variant || null);
+    if (!hit) return;
+    const sub = {
+      ...def,
+      gain: piece.gain,
+      pan: piece.pan,
+      send: piece.send,
+      release: 0.06,
+      velCurve: def.velCurve,
+    };
+    const panned = { ...note, pan: piece.pan, dur: 0, cents: (piece.tune || 0) * 100 };
+    renderSample(ctx.out, ctx.send, sr, total, hit, panned, sub, { gain: 1 }, 1);
+    return;
+  }
+
+  if (def.kind === 'synth') {
+    renderSynth(ctx.out, ctx.send, sr, total, note, def, 1);
+    return;
+  }
+  if (def.kind === 'synth808') {
+    render808(ctx.out, ctx.send, sr, total, note, def, 1);
+    return;
+  }
+  if (def.kind === 'fx') {
+    renderFx(ctx.out, ctx.send, sr, total, note, def, 1);
+    return;
+  }
+
+  const art = chooseArticulation(def, note.dur, note.art);
+  const zone = pickZone(def.articulations[art], note.midi);
+  if (!zone) return;
+  // zone.transpose：用别的乐器采样顶替时整体移调（低音提琴借大提琴低八度）
+  const pickMidi = note.midi + (zone.transpose || 0);
+  const sample = lib.pick(zone.bank, pickMidi, note.vel != null ? note.vel : 0.7);
+  if (sample) {
+    renderSample(ctx.out, ctx.send, sr, total, sample, note, def, zone, 1);
+  } else {
+    // 采样缺失：用正弦+谐波兜底，至少不会静音
+    renderSynth(ctx.out, ctx.send, sr, total, note, {
+      ...def,
+      kind: 'synth',
+      synth: { osc: ['sine', 'triangle'], detune: [0, 3], attack: 0.02, decay: 0.3,
+        sustain: 0.7, release: def.release || 0.3, cutoff: 2200, cutoffEnv: 1.2 },
+    }, 1);
+  }
+  if (def.layer && note.sub !== false) renderSubLayer(ctx.out, sr, total, note, def, 1);
+}

@@ -1,0 +1,249 @@
+/**
+ * 乐理工具（扩展版）：音名/MIDI、音阶、和弦与转位、和声功能、次级属、
+ * 转调、声部进行检查（平行五八/导音解决）、节奏与拍号。
+ *
+ * 设计原则：纯函数、零依赖、所有随机可复现，便于编曲与验收。
+ */
+
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+export function midiToName(m) {
+  return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+}
+
+export function nameToMidi(name) {
+  const m = /^([A-G])(#|b)?(-?\d+)$/.exec(name);
+  if (!m) throw new Error('bad note ' + name);
+  const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]];
+  const acc = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
+  return (parseInt(m[3], 10) + 1) * 12 + base + acc;
+}
+
+export const SCALES = {
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  major: [0, 2, 4, 5, 7, 9, 11],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  harmonicMinor: [0, 2, 3, 5, 7, 8, 11],
+};
+
+export const CHORDS = {
+  min: [0, 3, 7],
+  maj: [0, 4, 7],
+  dim: [0, 3, 6],
+  aug: [0, 4, 8],
+  min7: [0, 3, 7, 10],
+  maj7: [0, 4, 7, 11],
+  dom7: [0, 4, 7, 10],
+  dim7: [0, 3, 6, 9],
+  sus4: [0, 5, 7],
+  add9: [0, 4, 7, 14],
+  min9: [0, 3, 7, 10, 14],
+  maj9: [0, 4, 7, 11, 14],
+};
+
+export const PROGRESSIONS = {
+  popMinor: [{ deg: 0, q: 'min' }, { deg: 5, q: 'maj' }, { deg: 2, q: 'maj' }, { deg: 6, q: 'maj' }],
+  popMajor: [{ deg: 0, q: 'maj' }, { deg: 4, q: 'maj' }, { deg: 5, q: 'min' }, { deg: 3, q: 'maj' }],
+  epic: [{ deg: 0, q: 'min' }, { deg: 3, q: 'maj' }, { deg: 5, q: 'maj' }, { deg: 4, q: 'min' }],
+  cinematic: [{ deg: 0, q: 'min' }, { deg: 5, q: 'maj' }, { deg: 2, q: 'maj' }, { deg: 4, q: 'min' }],
+};
+
+export function degreeToMidi(root, scale, deg) {
+  const oct = Math.floor(deg / scale.length);
+  const idx = ((deg % scale.length) + scale.length) % scale.length;
+  return root + oct * 12 + scale[idx];
+}
+
+/** 和弦音（MIDI）。inversion = 转位次数：把最低音移到高八度。 */
+export function chordNotes(rootMidi, quality, octave = 0, inversion = 0) {
+  const ivs = CHORDS[quality];
+  if (!ivs) throw new Error('bad chord ' + quality);
+  const inv = ((inversion % ivs.length) + ivs.length) % ivs.length;
+  const out = ivs.map(iv => rootMidi + iv + octave * 12);
+  for (let i = 0; i < inv; i++) out.push(out.shift() + 12);
+  return out.sort((a, b) => a - b);
+}
+
+/** 转位后的低音 MIDI。 */
+export function chordBass(rootMidi, quality, octave = 0, inversion = 0) {
+  const ivs = CHORDS[quality];
+  const inv = ((inversion % ivs.length) + ivs.length) % ivs.length;
+  return rootMidi + ivs[inv] + octave * 12;
+}
+
+/** 通用转位：把最低 n 个音移高八度。 */
+export function invertChord(notes, n = 1) {
+  const out = notes.slice().sort((a, b) => a - b);
+  for (let i = 0; i < n; i++) out.push(out.shift() + 12);
+  return out.sort((a, b) => a - b);
+}
+
+export const FUNCTIONS = {
+  major: ['T', 'S', 'T', 'S', 'D', 'T', 'D'],
+  minor: ['T', 'S', 'T', 'S', 'D', 'S', 'D'],
+};
+
+/** 和声功能：T=主、S=下属、D=属。 */
+export function harmonicFunction(degree, mode = 'major') {
+  const table = FUNCTIONS[mode] || FUNCTIONS.major;
+  return table[((degree % 7) + 7) % 7];
+}
+
+/** 由音阶推出该音级三和弦的性质。 */
+export function triadQuality(scale, degree) {
+  const at = d => scale[((d % scale.length) + scale.length) % scale.length] + Math.floor(d / scale.length) * 12;
+  const third = ((at(degree + 2) - at(degree)) % 12 + 12) % 12;
+  const fifth = ((at(degree + 4) - at(degree)) % 12 + 12) % 12;
+  if (third === 4 && fifth === 7) return 'maj';
+  if (third === 3 && fifth === 7) return 'min';
+  if (third === 3 && fifth === 6) return 'dim';
+  if (third === 4 && fifth === 8) return 'aug';
+  return 'maj';
+}
+
+/** 某音级上的和弦：根音、性质、音、功能。 */
+export function chordAt(rootMidi, scale, degree, octave = 0, mode = 'major') {
+  const root = degreeToMidi(rootMidi, scale, degree) + octave * 12;
+  const quality = triadQuality(scale, degree);
+  return { root, quality, notes: chordNotes(root, quality), function: harmonicFunction(degree, mode), degree };
+}
+
+/** 次级属和弦：目标音级上方五度的属七。 */
+export function secondaryDominant(rootMidi, scale, targetDegree, octave = 0) {
+  const target = degreeToMidi(rootMidi, scale, targetDegree);
+  const root = target + 7 + octave * 12;
+  return { root, quality: 'dom7', notes: chordNotes(root, 'dom7'), target, function: 'D', of: targetDegree };
+}
+
+export function secondaryDominantNotes(rootMidi, scale, targetDegree, octave = 0) {
+  return secondaryDominant(rootMidi, scale, targetDegree, octave).notes;
+}
+
+export function transposeKey(rootMidi, semitones) {
+  return rootMidi + semitones;
+}
+
+/** 两调共有的三和弦（按 pitch class 集合比较）。 */
+export function commonChords(rootA, modeA, rootB, modeB) {
+  const setOf = (root, mode, deg) => {
+    const scale = SCALES[mode];
+    const q = triadQuality(scale, deg);
+    return chordNotes(degreeToMidi(root, scale, deg), q).map(n => ((n % 12) + 12) % 12).sort((a, b) => a - b).join(',');
+  };
+  const out = [];
+  for (let a = 0; a < 7; a++) for (let b = 0; b < 7; b++) {
+    if (setOf(rootA, modeA, a) === setOf(rootB, modeB, b)) {
+      out.push({
+        a: { degree: a, ...chordAt(rootA, SCALES[modeA], a, 0, modeA) },
+        b: { degree: b, ...chordAt(rootB, SCALES[modeB], b, 0, modeB) },
+      });
+    }
+  }
+  return out;
+}
+
+/** 音程类：0=同度/八度，1=小二…6=三全音。 */
+export function intervalClass(a, b) {
+  const d = Math.abs(a - b) % 12;
+  return Math.min(d, 12 - d);
+}
+
+/** 两条声部（按和弦位置对齐）是否有平行五度/八度。 */
+export function checkParallels(upper, lower) {
+  const issues = [];
+  for (let i = 1; i < Math.min(upper.length, lower.length); i++) {
+    const p1 = ((upper[i - 1] - lower[i - 1]) % 12 + 12) % 12;
+    const p2 = ((upper[i] - lower[i]) % 12 + 12) % 12;
+    const m1 = Math.sign(upper[i] - upper[i - 1]);
+    const m2 = Math.sign(lower[i] - lower[i - 1]);
+    if (m1 !== 0 && m1 === m2 && (p1 === 0 || p1 === 7) && p1 === p2) {
+      issues.push({ type: 'parallel', interval: p1 === 0 ? 'octave' : 'fifth', index: i });
+    }
+  }
+  return issues;
+}
+
+export function leadingTone(rootMidi, mode = 'major') {
+  return degreeToMidi(rootMidi, SCALES[mode], 6);
+}
+
+/** 导音是否解决到主音。prev/next 同一声部前后音。 */
+export function checkLeadingTone(prev, next, rootMidi, mode = 'major') {
+  const lead = ((leadingTone(rootMidi, mode) % 12) + 12) % 12;
+  const tonic = ((rootMidi % 12) + 12) % 12;
+  if ((((prev % 12) + 12) % 12) === lead && (((next % 12) + 12) % 12) !== tonic) {
+    return [{ type: 'leadingTone', prev, next }];
+  }
+  return [];
+}
+
+/** 综合声部进行检查。voices 按高→低排列，每个声部是按和弦位置对齐的音高数组。 */
+export function checkVoiceLeading(voices, rootMidi, mode = 'major', opts = {}) {
+  const issues = [];
+  for (let i = 0; i < voices.length; i++) for (let j = i + 1; j < voices.length; j++) {
+    issues.push(...checkParallels(voices[i], voices[j]));
+    for (let k = 0; k < Math.min(voices[i].length, voices[j].length); k++) {
+      if (voices[i][k] < voices[j][k]) issues.push({ type: 'crossing', upper: i, lower: j, index: k });
+      if (opts.maxSpacing != null && Math.abs(voices[i][k] - voices[j][k]) > opts.maxSpacing) issues.push({ type: 'spacing', upper: i, lower: j, index: k });
+    }
+  }
+  for (const v of voices) for (let k = 1; k < v.length; k++) issues.push(...checkLeadingTone(v[k - 1], v[k], rootMidi, mode));
+  return issues;
+}
+
+export const RHYTHM_PATTERNS = {
+  basic: [0, 1, 2, 3],
+  eighth: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+  syncopated: [0, 1.5, 2.5, 3],
+  halfTime: [0, 2],
+  fourOnFloor: [0, 1, 2, 3],
+  tresillo: [0, 1.5, 2, 3.5],
+  clave: [0, 1.5, 3, 3.5],
+  shuffle: [0, 0.66, 1, 1.66, 2, 2.66, 3, 3.66],
+};
+
+export function rhythmPattern(name) {
+  const p = RHYTHM_PATTERNS[name];
+  if (!p) throw new Error('bad rhythm ' + name);
+  return p.slice();
+}
+
+export function parseMeter(ts) {
+  const m = /^(\d+)\/(\d+)$/.exec(ts);
+  if (!m) throw new Error('bad meter ' + ts);
+  const beats = parseInt(m[1], 10), unit = parseInt(m[2], 10);
+  return { beats, unit, barBeats: beats * 4 / unit };
+}
+
+export function beatSeconds(bpm) {
+  return 60 / bpm;
+}
+
+export function barSeconds(ts, bpm) {
+  return parseMeter(ts).barBeats * beatSeconds(bpm);
+}
+
+export function gridPositions(beats, step = 0.5) {
+  const out = [];
+  for (let p = 0; p < beats; p += step) out.push(+p.toFixed(6));
+  return out;
+}
+
+export function swingPositions(pattern, amount = 0.1) {
+  return pattern.map(p => (Math.abs(p - Math.round(p)) < 1e-9 ? p : p + amount));
+}
+
+export function rng(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a += 0x6D2B79F5;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const pick = (arr, r) => arr[Math.floor(r * arr.length) % arr.length];
+export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);

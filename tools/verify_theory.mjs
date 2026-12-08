@@ -1,0 +1,69 @@
+import {
+  NOTE_NAMES, midiToName, nameToMidi, SCALES, CHORDS, PROGRESSIONS, degreeToMidi,
+  chordNotes, chordBass, invertChord, harmonicFunction, triadQuality, chordAt,
+  secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
+  checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
+  beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
+} from '../src/composer/theory.mjs';
+let pass = 0, fail = 0; const issues = [];
+const ok = (c, m) => { if (c) pass++; else { fail++; issues.push(m); } };
+const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ' => ' + JSON.stringify(a) + ' != ' + JSON.stringify(b));
+
+// 1. 音名/MIDI
+for (let m = 0; m <= 127; m++) ok(nameToMidi(midiToName(m)) === m, 'roundtrip ' + m);
+eq(midiToName(60), 'C4', 'midiToName 60'); eq(nameToMidi('A#3'), 58, 'nameToMidi A#3');
+
+// 2. 音阶/音级
+eq(SCALES.major, [0,2,4,5,7,9,11], 'major scale'); eq(SCALES.minor, [0,2,3,5,7,8,10], 'minor scale');
+eq([0,1,2,3,4,5,6,7].map(d => degreeToMidi(60, SCALES.major, d)), [60,62,64,65,67,69,71,72], 'C major degrees');
+eq(degreeToMidi(60, SCALES.major, -1), 59, 'negative degree');
+for (const [name, s] of Object.entries(SCALES)) eq(s.length, 7, 'scale length ' + name);
+
+// 3. 和弦/转位
+eq(chordNotes(60, 'maj'), [60,64,67], 'maj chord');
+eq(chordNotes(60, 'min7'), [60,63,67,70], 'min7 chord');
+eq(chordNotes(60, 'maj', 0, 1), [64,67,72], 'maj inv1'); eq(chordNotes(60, 'maj', 0, 2), [67,72,76], 'maj inv2');
+eq(chordBass(60, 'maj', 0, 2), 67, 'chordBass inv2');
+eq(invertChord([60,64,67], 1), [64,67,72], 'invertChord');
+for (const [q, ivs] of Object.entries(CHORDS)) for (let inv = 0; inv < ivs.length; inv++) {
+  const ns = chordNotes(60, q, 0, inv);
+  ok(ns.length === ivs.length, 'inv length ' + q + ' ' + inv);
+  ok(ns.every((n, i) => i === 0 || n > ns[i - 1]), 'inv sorted ' + q + ' ' + inv);
+}
+
+// 4. 和声功能/三和弦性质
+eq(harmonicFunction(0, 'major'), 'T', 'T'); eq(harmonicFunction(1, 'major'), 'S', 'S'); eq(harmonicFunction(4, 'major'), 'D', 'D');
+eq(harmonicFunction(0, 'minor'), 'T', 'minor T'); eq(harmonicFunction(4, 'minor'), 'D', 'minor D');
+eq(triadQuality(SCALES.major, 0), 'maj', 'I maj'); eq(triadQuality(SCALES.major, 1), 'min', 'ii min');
+eq(triadQuality(SCALES.major, 6), 'dim', 'vii dim'); eq(triadQuality(SCALES.minor, 0), 'min', 'i min');
+for (let d = 0; d < 7; d++) ok(['maj','min','dim','aug'].includes(triadQuality(SCALES.major, d)), 'quality valid ' + d);
+eq(chordAt(60, SCALES.major, 0).quality, 'maj', 'chordAt I'); eq(chordAt(60, SCALES.major, 4).function, 'D', 'chordAt V D');
+
+// 5. 次级属/转调/共同和弦
+const sd = secondaryDominant(60, SCALES.major, 4); eq(sd.quality, 'dom7', 'secondary quality');
+eq(((sd.root % 12) + 12) % 12, 2, 'secondary root D');
+eq(transposeKey(60, 2), 62, 'transposeKey');
+const cc = commonChords(60, 'major', 67, 'major'); ok(cc.length >= 4, 'commonChords C/G >=4 got ' + cc.length);
+
+// 6. 声部进行
+eq(intervalClass(60, 67), 5, 'ic fifth');
+eq(checkParallels([60, 62], [53, 55]).length, 1, 'parallel fifth detected');
+eq(checkParallels([60, 62], [55, 53]).length, 0, 'contrary motion ok');
+eq(checkLeadingTone(71, 69, 60, 'major').length, 1, 'leading tone unresolved');
+eq(checkLeadingTone(71, 72, 60, 'major').length, 0, 'leading tone resolved');
+ok(checkVoiceLeading([[60,62],[53,55]], 60, 'major').length >= 1, 'voiceLeading flags parallel');
+eq(checkVoiceLeading([[60,64],[48,55]], 60, 'major', { maxSpacing: 12 }).length, 0, 'voiceLeading spacing ok');
+
+// 7. 节奏/拍号
+eq(parseMeter('4/4'), { beats: 4, unit: 4, barBeats: 4 }, 'meter 4/4');
+eq(parseMeter('6/8'), { beats: 6, unit: 8, barBeats: 3 }, 'meter 6/8');
+eq(beatSeconds(120), 0.5, 'beatSeconds'); eq(barSeconds('4/4', 120), 2, 'barSeconds');
+eq(rhythmPattern('tresillo'), [0,1.5,2,3.5], 'rhythm tresillo');
+for (const [n, p] of Object.entries(RHYTHM_PATTERNS)) { ok(p.every(x => x >= 0 && x < 4), 'rhythm range ' + n); ok(p.every((x,i) => i===0 || x > p[i-1]), 'rhythm sorted ' + n); }
+eq(gridPositions(2, 0.5), [0,0.5,1,1.5], 'grid'); eq(swingPositions([0,0.5,1], 0.1), [0,0.6,1], 'swing');
+
+// 8. 可复现随机/工具
+const r1 = rng(7), r2 = rng(7), r3 = rng(8); const a = [r1(),r1(),r1(),r1()], b = [r2(),r2(),r2(),r2()], c = [r3(),r3(),r3(),r3()];
+eq(a, b, 'rng deterministic'); ok(JSON.stringify(a) !== JSON.stringify(c), 'rng seeds differ'); ok(a.every(x => x >= 0 && x < 1), 'rng range');
+eq(clamp(5,0,3), 3, 'clamp'); eq(pick([1,2,3], 0.5), 2, 'pick');
+console.log(JSON.stringify({ pass, fail, issues: issues.slice(0, 30) }));

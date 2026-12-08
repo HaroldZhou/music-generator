@@ -1,0 +1,10 @@
+node_modules/
+samples/
+out/
+.tmp_check/
+.dl_modern/
+__pycache__/
+*.pyc
+*.wav
+*.mp3
+.DS_Store

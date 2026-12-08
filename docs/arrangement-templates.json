@@ -1,0 +1,370 @@
+{
+  "templates": {
+    "pop_ballad_320": {
+      "bpm": 78,
+      "key": "A minor",
+      "bars": 64,
+      "sections": [
+        {
+          "name": "intro",
+          "bars": 4,
+          "energy": 2,
+          "texture": "guitar_arp",
+          "roles": {
+            "lead": "piano",
+            "pad": "harp",
+            "bass": null,
+            "drums": null
+          },
+          "harmony": "1/bar"
+        },
+        {
+          "name": "verse1",
+          "bars": 8,
+          "energy": 4,
+          "texture": "piano_arp",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "light",
+            "pad": "epiano",
+            "color": "guitar"
+          },
+          "harmony": "1/2bars"
+        },
+        {
+          "name": "pre1",
+          "bars": 4,
+          "energy": 6,
+          "texture": "block",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings"
+          },
+          "harmony": "1/bar"
+        },
+        {
+          "name": "chorus1",
+          "bars": 8,
+          "energy": 8,
+          "texture": "block+melody",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "color": "glock",
+            "rhythm": "egtr"
+          },
+          "harmony": "1/bar"
+        },
+        {
+          "name": "inter",
+          "bars": 2,
+          "energy": 3,
+          "texture": "break",
+          "roles": {
+            "lead": "piano",
+            "pad": "harp"
+          },
+          "harmony": "1/2bars"
+        },
+        {
+          "name": "verse2",
+          "bars": 8,
+          "energy": 5,
+          "texture": "arp+pad",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "light",
+            "pad": "strings",
+            "rhythm": "egtr"
+          },
+          "harmony": "1/bar"
+        },
+        {
+          "name": "pre2",
+          "bars": 4,
+          "energy": 7,
+          "texture": "build",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings"
+          },
+          "harmony": "1/bar"
+        },
+        {
+          "name": "chorus2",
+          "bars": 8,
+          "energy": 9,
+          "texture": "block+counter",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "counter": "vc",
+            "color": "vibes"
+          },
+          "harmony": "2/bar"
+        },
+        {
+          "name": "bridge",
+          "bars": 6,
+          "energy": 6,
+          "texture": "half_time",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "halftime",
+            "pad": "strings"
+          },
+          "harmony": "2/bar"
+        },
+        {
+          "name": "chorus3",
+          "bars": 8,
+          "energy": 10,
+          "texture": "full",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "counter": "cl",
+            "color": "glock+brass"
+          },
+          "harmony": "1/bar",
+          "modulation": "+2"
+        },
+        {
+          "name": "outro",
+          "bars": 4,
+          "energy": 2,
+          "texture": "outro",
+          "roles": {
+            "lead": "piano",
+            "pad": "strings",
+            "color": "harp"
+          },
+          "harmony": "1/bar"
+        }
+      ]
+    },
+    "rnb_300": {
+      "bpm": 96,
+      "key": "F minor",
+      "bars": 64,
+      "sections": [
+        {
+          "name": "intro",
+          "bars": 4,
+          "energy": 3,
+          "texture": "epiano riff",
+          "roles": {
+            "lead": "epiano",
+            "color": "glock"
+          }
+        },
+        {
+          "name": "verse1",
+          "bars": 8,
+          "energy": 5,
+          "texture": "16th arp",
+          "roles": {
+            "lead": "epiano",
+            "bass": "ebass",
+            "drums": "ghost",
+            "rhythm": "egtr"
+          }
+        },
+        {
+          "name": "hook1",
+          "bars": 8,
+          "energy": 8,
+          "texture": "stabs",
+          "roles": {
+            "lead": "epiano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "color": "glock"
+          }
+        },
+        {
+          "name": "verse2",
+          "bars": 8,
+          "energy": 5,
+          "texture": "arp",
+          "roles": {
+            "lead": "epiano",
+            "bass": "ebass",
+            "drums": "light",
+            "rhythm": "egtr"
+          }
+        },
+        {
+          "name": "hook2",
+          "bars": 8,
+          "energy": 9,
+          "texture": "stabs+counter",
+          "roles": {
+            "lead": "epiano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "counter": "vc"
+          }
+        },
+        {
+          "name": "bridge",
+          "bars": 8,
+          "energy": 6,
+          "texture": "half_time",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "halftime",
+            "pad": "strings"
+          }
+        },
+        {
+          "name": "hook3",
+          "bars": 8,
+          "energy": 10,
+          "texture": "full",
+          "roles": {
+            "lead": "epiano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings",
+            "color": "vibes+glock"
+          }
+        },
+        {
+          "name": "hook4",
+          "bars": 8,
+          "energy": 9,
+          "texture": "full",
+          "roles": {
+            "lead": "piano",
+            "bass": "ebass",
+            "drums": "full",
+            "pad": "strings"
+          }
+        },
+        {
+          "name": "outro",
+          "bars": 4,
+          "energy": 2,
+          "texture": "riff",
+          "roles": {
+            "lead": "epiano",
+            "color": "glock"
+          }
+        }
+      ]
+    },
+    "cinematic_350": {
+      "bpm": 66,
+      "key": "D minor",
+      "bars": 64,
+      "sections": [
+        {
+          "name": "intro",
+          "bars": 6,
+          "energy": 2,
+          "texture": "drone",
+          "roles": {
+            "lead": "piano",
+            "pad": "strings",
+            "color": "harp"
+          }
+        },
+        {
+          "name": "themeA",
+          "bars": 10,
+          "energy": 4,
+          "texture": "divisi",
+          "roles": {
+            "lead": "vln1",
+            "pad": "strings",
+            "low": "cb"
+          }
+        },
+        {
+          "name": "buildA",
+          "bars": 8,
+          "energy": 6,
+          "texture": "ostinato",
+          "roles": {
+            "lead": "vln1",
+            "low": "cb",
+            "color": "marimba"
+          }
+        },
+        {
+          "name": "climax1",
+          "bars": 8,
+          "energy": 8,
+          "texture": "tutti",
+          "roles": {
+            "lead": "vln1",
+            "brass": "hn/tpt",
+            "low": "cb/tuba",
+            "drums": "timp"
+          }
+        },
+        {
+          "name": "break",
+          "bars": 4,
+          "energy": 3,
+          "texture": "solo",
+          "roles": {
+            "lead": "piano",
+            "pad": "strings"
+          }
+        },
+        {
+          "name": "themeB",
+          "bars": 10,
+          "energy": 6,
+          "texture": "variation",
+          "roles": {
+            "lead": "fl",
+            "pad": "strings",
+            "color": "vibes"
+          }
+        },
+        {
+          "name": "climax2",
+          "bars": 10,
+          "energy": 10,
+          "texture": "tutti",
+          "roles": {
+            "lead": "vln1+tpt",
+            "brass": "full",
+            "low": "cb/tuba",
+            "drums": "timp/cym"
+          }
+        },
+        {
+          "name": "outro",
+          "bars": 8,
+          "energy": 2,
+          "texture": "reduce",
+          "roles": {
+            "lead": "piano",
+            "pad": "strings",
+            "color": "gong"
+          }
+        }
+      ]
+    }
+  }
+}
