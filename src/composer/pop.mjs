@@ -26,14 +26,14 @@ import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, r
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
-  { name: 'intro', bars: 4, prog: 'p1645', role: 'intro' },
-  { name: 'verse1', bars: 8, prog: 'canon', role: 'verse' },
-  { name: 'pre1', bars: 4, prog: 'p6415', role: 'pre' },
-  { name: 'chorus1', bars: 8, prog: 'p4536251', role: 'chorus' },
-  { name: 'inter', bars: 2, prog: 'p1645', role: 'inter' },
-  { name: 'verse2', bars: 8, prog: 'canon', role: 'verse2' },
-  { name: 'chorus2', bars: 8, prog: 'p4536251', role: 'chorus2' },
-  { name: 'outro', bars: 4, prog: 'p1645', role: 'outro' },
+  { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.62 },
+  { name: 'verse1', bars: 8, prog: 'canon', role: 'verse', dyn: 0.78 },
+  { name: 'pre1', bars: 4, prog: 'p6415', role: 'pre', dyn: 0.88 },
+  { name: 'chorus1', bars: 8, prog: 'p4536251', role: 'chorus', dyn: 1.0 },
+  { name: 'inter', bars: 2, prog: 'p1645', role: 'inter', dyn: 0.70 },
+  { name: 'verse2', bars: 8, prog: 'canon', role: 'verse2', dyn: 0.80 },
+  { name: 'chorus2', bars: 8, prog: 'p4536251', role: 'chorus2', dyn: 1.0 },
+  { name: 'outro', bars: 4, prog: 'p1645', role: 'outro', dyn: 0.58 },
 ];
 
 export function composePop(opt = {}) {
@@ -158,10 +158,27 @@ export function composePop(opt = {}) {
     }
   }
 
+  // 段落力度：整段统一缩放，主歌到副歌才有真正的"推上去"
+  // （之前 SECTIONS 没有 dyn，全曲只有一个 velBase 0.6/0.5 的差别，力度是平的）
+  let acc = 0;
+  const spans = SECTIONS.map((s) => {
+    const t0 = acc * bar;
+    acc += s.bars;
+    return { t0, t1: acc * bar, dyn: s.dyn };
+  });
+  for (const n of notes) {
+    const sp = spans.find((x) => n.start >= x.t0 - 1e-6 && n.start < x.t1 - 1e-6);
+    n.vel = Math.min(1, Math.max(0.03, n.vel * (sp ? sp.dyn : 0.78)));
+  }
+
   return {
     name: 'pop', mix: 'pop', tempo, keyMidi, scale: scaleName,
     bars: totalBars, duration: totalBars * bar + 2.5,
-    sections: SECTIONS.map((s, i) => ({ name: s.name, bars: s.bars, startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) })),
+    sections: SECTIONS.map((s, i) => ({
+      name: s.name, bars: s.bars, dyn: s.dyn,
+      t0: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) * bar,
+      startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0),
+    })),
     notes,
   };
 }

@@ -15,9 +15,9 @@ import { SCALES, PROGRESSIONS, degreeToMidi, chordNotes, rng, clamp } from './th
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
-  { name: 'A', bars: 8, woodwind: false, brass: false, dyn: [0.38, 0.50] },
-  { name: 'B', bars: 8, woodwind: true, brass: false, dyn: [0.48, 0.62] },
-  { name: 'C', bars: 8, woodwind: true, brass: true, dyn: [0.62, 0.82] },
+  { name: 'A', bars: 8, woodwind: false, brass: false, dyn: [0.32, 0.46] },
+  { name: 'B', bars: 8, woodwind: true, brass: false, dyn: [0.46, 0.64] },
+  { name: 'C', bars: 8, woodwind: true, brass: true, dyn: [0.68, 0.96] },
 ];
 
 export function composeOrchestra(opt = {}) {

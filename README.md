@@ -28,6 +28,7 @@
 ```
 src/
   config/instruments.mjs   乐器注册表（音域/技法/分区/电平/声像/混响发送/混音预设）
+  config/genres.mjs        曲风规格（13 种：BPM/调式/和声节奏/乐器白名单/必做/禁做/代表作）（v1.3 新增）
   config/manifest.json     采样清单（由 tools/build_manifest.py 生成）
   core/wav.mjs             WAV 解码（8/16/24/32bit）
   core/sample-library.mjs  就近根音 + 力度层 + RR 轮播
@@ -46,6 +47,8 @@ tools/
   export_midi.mjs          乐谱 → 标准 MIDI（分轨 + CC1/CC11，供 DAW 试听）（v1.1 新增）
   audit_arrangement.mjs    编曲审计（按 pop / orch 区分口径）
   analyze_roles.mjs        角色冲突分析：找出音区+节奏重叠、在"打架"的乐器对（v1.2 新增）
+  analyze_scale.mjs        调式归属分析：音级直方图 + 19 调式拟合 + 反证表（v1.3 新增）
+  audit_genre.mjs          曲风合规校验：BPM/乐器白名单/调式覆盖/增二度/动态（v1.3 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
   verify_theory.mjs        乐理断言（292 项）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
@@ -55,6 +58,7 @@ tools/
   probe.mjs                音高校验：每件乐器渲一个音，测基频偏差
   gen_doc.py               从 manifest 生成 docs/sample-library.md
 docs/                      手册、采样来源登记、覆盖评估、优化路线
+docs/genre-catalog.md      曲风参考手册：13 种曲风的定义/规格/代表作/必做/禁做（v1.3 新增）
 samples/                   实际采样（vcsl/ vsco/ iowa/ karoryfer/ xsxb/ boochi/ cc0/）
 out/                       渲染产物（wav / score.json / mid）
 ```
@@ -102,6 +106,35 @@ node tools/analyze_roles.mjs out/pop.score.json --top 6
 当前 **77 banks / 2422 文件 / 约 1.9 GB**。规格与覆盖详见 `docs/sample-library.md`。
 来源与授权逐项登记见 `docs/sample-provenance.md`（配套 `samples/SOURCES.json`，用 `node tools/check_provenance.mjs` 校验）。
 
+## 曲风规格
+
+`src/config/genres.mjs` 定义了 13 种曲风的机器可读规格，配套手册见 `docs/genre-catalog.md`。
+
+**为什么需要**：绝大多数"听感怪异"不是写得不好，而是混用了两个曲风的排他性元素。
+所以每个曲风都写了 `instruments`（白名单）和 `forbidden`（黑名单），
+以及调式覆盖率下限、和声节奏区间、旋律密度区间。
+
+```bash
+npm run genres                                        # 列出 13 种曲风
+npm run genre -- out/trap.score.json guofengTrap      # 校验单首
+```
+
+| id | 曲风 | BPM | 代表作 |
+|---|---|---|---|
+| `westernPop` | 欧美流行 | 90–120 | Blinding Lights / Shape of You |
+| `popRock` | 流行摇滚 | 100–140 | 海阔天空 / Yellow |
+| `jRock` | 日式轻摇滚 | 130–180 | 前前前世 / くるみ |
+| `ballad` | 芭乐 | 60–80 | 安静 / 江南 / 十年 |
+| `cpop` | 华语流行 | 70–130 | 七里香 / 红豆 / 遇见 |
+| `folk` | 华语民谣 | 70–110 | 成都 / 董小姐 |
+| `rnb` | R&B | 60–100 | Thinkin Bout You / 爱很简单 |
+| `soul` | 灵魂乐 | 60–110 | Respect / What's Going On |
+| `cityPop` | 城市流行 | 95–125 | Ride On Time / Plastic Love |
+| `guofengTrap` | 电子国风 | 70–90 | 芒种 / 青花瓷 |
+| `lofi` | Lo-fi Hip-hop | 70–90 | Feather / Affection |
+| `bossaNova` | 巴萨诺瓦 | 120–140 | The Girl from Ipanema |
+| `cinematic` | 影视交响 | 60–140 | Time / Hedwig's Theme |
+
 ## 验收
 
 四层检查，全部可复现（固定 `--seed 42`）：
@@ -134,6 +167,18 @@ node tools/analyze_roles.mjs out/pop.score.json --top 6
 | 低/中/高频 | 42/41/17 % | 38/32/30 % | 44/42/14 % | 平衡（trap 低频偏重是体裁特征） |
 | 立体声相关度 | 0.44 | 0.36 | 0.87 | 有宽度；国风用单声道民乐采样，天然偏窄 |
 | 静音比例 | 2% | 3% | 2% | 没有乐器漏音 |
+
+**5. 曲风合规**（`node tools/audit_genre.mjs <score.json> <genreId>`）：
+
+| 曲子 | 对应曲风 | 结果 |
+|---|---|---|
+| `pop` | 华语流行 `cpop` | 通过（动态差 0.26） |
+| `trap` | 国风 Trap `guofengTrap` | **2 项不通过**：调式覆盖率 73.8%（要求 85%）、b6 与自然 7 构成增二度 |
+| `orchestra` | 影视交响 `cinematic` | 通过（动态差 0.25） |
+
+trap 的两项正是 `docs/optimization-backlog.md` §10 诊断出的"不是国风"问题，
+现在由校验器自动抓到。要真正通过，需要在 `SCALES` 里加五声音阶并限制偏音——
+见 backlog §10 的"还差三件事"。
 
 ## 采样库体积
 
