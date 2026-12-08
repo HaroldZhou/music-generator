@@ -5,6 +5,7 @@
  *   node src/index.mjs               # 两首都渲
  *   node src/index.mjs pop           # 只渲流行
  *   node src/index.mjs orch --seed 3 # 只渲交响并换种子
+ *   node src/index.mjs trap         # 只渲国风 Trap
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -15,6 +16,7 @@ import { renderScore } from './core/renderer.mjs';
 import { encodeWav16 } from './core/wav.mjs';
 import { composePop } from './composer/pop.mjs';
 import { composeOrchestra } from './composer/orchestra.mjs';
+import { composeTrap } from './composer/trap.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'out');
@@ -36,7 +38,9 @@ function renderOne(score, lib, tag) {
   console.log(`${((Date.now() - t) / 1000).toFixed(1)}s`);
   console.log(`    -> ${file}`);
   console.log(`    峰值 ${(s.peak).toFixed(2)}  RMS ${s.rmsDb.toFixed(1)} dB  ` +
-              `音符 ${s.notes}  声部 ${s.instruments.length}`);
+              `压缩 ${s.gainReductionDb != null ? s.gainReductionDb.toFixed(1) : 0} dB  ` +
+              `响度补偿 ${s.loudnessGainDb != null ? s.loudnessGainDb.toFixed(1) : 0} dB`);
+  console.log(`    音符 ${s.notes}  声部 ${s.instruments.length}  演奏法处理 ${s.phrased || 0} 音`);
   console.log(`    使用乐器: ${s.instruments.join(', ')}`);
   return { file, stats: s };
 }
@@ -48,18 +52,26 @@ function main() {
   console.log(`采样库: ${stats.length} banks / ${stats.reduce((a, b) => a + b.files, 0)} files`);
   console.log(`  多力度层 banks: ${stats.filter(s => s.vels > 1).length}, 多根音 banks: ${stats.filter(s => s.roots > 1).length}`);
 
-  const which = process.argv[2];
+  const rawWhich = process.argv[2];
+  const which = rawWhich && !rawWhich.startsWith('--') ? rawWhich : null;
   const seedArg = arg('seed', null);
   const seed = seedArg == null ? (Date.now() % 1000000) : parseInt(seedArg, 10);
   console.log(`seed: ${seed}（用 --seed N 可复现）`);
 
-  if (which !== 'orch') {
+  const only = which && which !== 'all' ? which : null;
+  const want = (name) => !only || only === name;
+
+  if (want('pop')) {
     console.log('\n[流行]');
     renderOne(composePop({ seed, tempo: 96 }), lib, 'pop');
   }
-  if (which !== 'pop') {
+  if (want('orch')) {
     console.log('\n[交响]');
     renderOne(composeOrchestra({ seed, tempo: 72 }), lib, 'orchestra');
+  }
+  if (want('trap')) {
+    console.log('\n[国风 Trap]');
+    renderOne(composeTrap({ seed, tempo: 88 }), lib, 'trap');
   }
 }
 

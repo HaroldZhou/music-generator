@@ -1,0 +1,159 @@
+/**
+ * 旋律生成：动机 + 变形 + 句法。
+ *
+ * 之前的做法是「一个 5 音动机按 bar 序号循环」，结果是每小节都听到同一句，
+ * 既没有发展也没有呼吸——这是"像新手"的另一半根因（另一半是演奏法）。
+ *
+ * 这里补三件事：
+ *  1. 动机变形：模进（上/下二度）、倒影、逆行、扩大、缩减、碎片化；
+ *  2. 句法：4 小节一句，句尾留气口，力度走弧线，句末落长音；
+ *  3. 声部约束：避免同音反复、强拍落和弦音、音域折叠不越界。
+ *
+ * 全部确定性：同一个 rng 种子出同一段旋律。
+ */
+import { degreeToMidi, chordNotes, clamp } from './theory.mjs';
+
+/** 三个性格不同的动机（音级 + 时值，单位=拍） */
+export const MOTIFS = {
+  lyric: [{ d: 4, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }, { d: 0, b: 1 }],
+  lift: [{ d: 7, b: 1 }, { d: 9, b: 0.5 }, { d: 8, b: 0.5 }, { d: 7, b: 1 }, { d: 6, b: 1 }],
+  answer: [{ d: 5, b: 1 }, { d: 7, b: 1 }, { d: 6, b: 1 }, { d: 4, b: 1 }],
+  question: [{ d: 0, b: 0.5 }, { d: 2, b: 0.5 }, { d: 4, b: 1 }, { d: 2, b: 1 }, { d: 4, b: 1 }],
+};
+
+/**
+ * 动机变形。
+ * @param {Array<{d:number,b:number}>} motif
+ * @param {'identity'|'up2'|'down2'|'invert'|'retro'|'aug'|'dim'|'frag'} kind
+ */
+export function transformMotif(motif, kind) {
+  const m = motif.map(x => ({ d: x.d, b: x.b }));
+  switch (kind) {
+    case 'up2': return m.map(x => ({ ...x, d: x.d + 2 }));
+    case 'down2': return m.map(x => ({ ...x, d: x.d - 2 }));
+    case 'invert': { const axis = m[0].d; return m.map(x => ({ ...x, d: 2 * axis - x.d })); }
+    case 'retro': return m.slice().reverse();
+    case 'aug': return m.map(x => ({ ...x, b: x.b * 1.5 }));
+    case 'dim': return m.map(x => ({ ...x, b: Math.max(0.25, x.b * 0.5) }));
+    case 'frag': return m.slice(0, Math.max(3, m.length - 2));
+    default: return m;
+  }
+}
+
+/**
+ * 每个 4 小节乐句用哪种变形：第一句陈述，第二句模进，第三句倒影/逆行，第四句收束。
+ * 副歌整体抬高、变形更活跃；主歌更克制。
+ */
+export function phrasePlan(phraseIndex, isChorus, r) {
+  const verse = [
+    ['identity', 'identity'],
+    ['up2', 'identity'],
+    ['identity', 'frag'],
+    ['down2', 'identity'],
+  ];
+  const chorus = [
+    ['identity', 'up2'],
+    ['invert', 'identity'],
+    ['up2', 'aug'],
+    ['identity', 'retro'],
+  ];
+  const table = isChorus ? chorus : verse;
+  const base = table[phraseIndex % table.length].slice();
+  // 少量随机替换，避免每首歌都一模一样
+  if (r() > 0.72) base[base.length - 1] = ['dim', 'frag', 'down2'][Math.floor(r() * 3) % 3];
+  return base;
+}
+
+/**
+ * 生成一个乐句（默认 4 小节）的旋律音。
+ *
+ * @param {object} o
+ * @param {Array} o.motif 动机
+ * @param {number[]} o.scale 音阶（半音偏移数组）
+ * @param {number} o.keyMidi 调式主音
+ * @param {number} [o.register=12] 音区偏移（半音）
+ * @param {number} [o.bars=4]
+ * @param {number} o.beat 一拍秒数
+ * @param {number} o.startTime 乐句起始秒
+ * @param {Array<{root:number,q:string}>} o.chords 每小节的和弦
+ * @param {number} [o.velBase=0.55]
+ * @param {number} [o.breath=0.5] 句尾留白（拍）
+ * @param {Function} o.r rng
+ * @param {number} [o.phraseIndex=0]
+ * @param {boolean} [o.isChorus=false]
+ * @returns {Array<{midi:number,start:number,dur:number,vel:number}>}
+ */
+export function realizePhrase(o) {
+  const {
+    motif, scale, keyMidi, register = 12, bars = 4, beat, startTime,
+    chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false,
+  } = o;
+  const totalBeats = bars * 4;
+  const plan = o.plan || phrasePlan(phraseIndex, isChorus, r);
+  const lo = keyMidi + register - 7;
+  const hi = keyMidi + register + 17;
+  const chordOct = Math.round(register / 12);
+
+  const out = [];
+  let t = 0;
+  let prevMidi = null;
+  let rep = 0;
+  const limit = totalBeats - breath;
+
+  while (t < limit - 1e-6) {
+    const kind = plan[rep % plan.length];
+    const motifNow = transformMotif(motif, kind);
+    for (let k = 0; k < motifNow.length && t < limit - 1e-6; k++) {
+      const m = motifNow[k];
+      let dur = Math.min(m.b, limit - t);
+      if (dur <= 0.06) break;
+
+      let deg = m.d;
+      let midi = degreeToMidi(keyMidi + register, scale, deg);
+
+      // 同音反复：级进挪开，旋律才不走"念经"
+      if (prevMidi != null && midi === prevMidi) {
+        deg += r() < 0.5 ? 1 : -1;
+        midi = degreeToMidi(keyMidi + register, scale, deg);
+      }
+      // 音域折叠
+      while (midi > hi) { deg -= 7; midi = degreeToMidi(keyMidi + register, scale, deg); }
+      while (midi < lo) { deg += 7; midi = degreeToMidi(keyMidi + register, scale, deg); }
+
+      // 强拍落和弦音（不超过四度就拉过去，太远就保留旋律音）
+      const inBar = t % 4;
+      const onBeat = Math.abs(inBar - Math.round(inBar)) < 1e-6;
+      if (onBeat && dur >= 0.75) {
+        const barIdx = Math.floor(t / 4) % chords.length;
+        const c = chords[barIdx];
+        if (c) {
+          const tones = chordNotes(c.root, c.q, chordOct);
+          const near = tones.reduce((a, x) => (Math.abs(x - midi) < Math.abs(a - midi) ? x : a), midi);
+          if (Math.abs(near - midi) <= 4) midi = near;
+        }
+      }
+
+      // 句法力度：弧线峰值在 2/3 处，正拍略重
+      const pos = t / totalBeats;
+      const arch = 0.9 + 0.26 * Math.sin(Math.PI * Math.min(1, pos * 1.02));
+      const accent = Math.abs(inBar % 2) < 1e-6 ? 1.05 : 0.98;
+      const vel = clamp(velBase * arch * accent * (0.96 + 0.08 * r()), 0.06, 0.95);
+
+      out.push({ midi, start: startTime + t * beat, dur: dur * beat * 0.94, vel });
+      prevMidi = midi;
+      t += dur;
+    }
+    rep++;
+    if (rep > 12) break;
+  }
+
+  // 句尾长音收束：最后一个音拉到句末（留一点气息），避免句子被硬切断
+  if (out.length) {
+    const last = out[out.length - 1];
+    const endT = startTime + totalBeats * beat;
+    const want = endT - last.start - breath * beat * 0.5;
+    if (want > last.dur) last.dur = Math.min(want, last.dur * 2.2);
+    last.vel = clamp(last.vel * 0.9, 0.05, 1);
+  }
+  return out;
+}

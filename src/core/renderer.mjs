@@ -8,15 +8,24 @@ import { INSTRUMENTS, MIX } from '../config/instruments.mjs';
 import { renderNote } from './voice.mjs';
 import { processReverb } from './reverb.mjs';
 import { master } from './master.mjs';
+import { applyPhrasing } from '../composer/phrasing.mjs';
 
 /**
- * @param {{notes:Array, duration:number, sampleRate?:number, mix?:'pop'|'orch'}} score
- * @param {{onProgress?:(p:number)=>void, library:any}} opts
+ * @param {{notes:Array, duration:number, sampleRate?:number, mix?:'pop'|'orch', phrasing?:boolean|object}} score
+ * @param {{onProgress?:(p:number)=>void, library:any, phrasing?:boolean|object}} opts
  */
 export function renderScore(score, opts) {
   const sr = score.sampleRate || 44100;
   const total = Math.ceil(score.duration * sr);
   const mixCfg = MIX[score.mix || 'pop'];
+
+  // 演奏法：默认开启（乐句连奏/颤音/滑音/人性化）。谱里显式 phrasing:false 可关闭，
+  // 已标记 phrased 的音符会被跳过，所以重复渲染同一份谱不会叠加处理。
+  const phOpt = opts.phrasing !== undefined ? opts.phrasing : score.phrasing;
+  let phrasedCount = 0;
+  if (phOpt !== false) {
+    phrasedCount = applyPhrasing(score, typeof phOpt === 'object' ? phOpt : {});
+  }
 
   const out = [new Float32Array(total), new Float32Array(total)];
   const send = [new Float32Array(total), new Float32Array(total)];
@@ -49,6 +58,7 @@ export function renderScore(score, opts) {
     stats: {
       ...stats,
       notes: notes.length,
+      phrased: phrasedCount,
       renderMs: Date.now() - t0,
       instruments: [...new Set(notes.map(n => n.inst))],
     },

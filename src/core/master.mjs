@@ -1,9 +1,15 @@
 /**
- * 母带：高通 → 软限幅 → 峰值归一。
+ * 母带：高通 → 轻压缩 → M/S 加宽 → 软限幅 → 响度目标。
  *
- * 分轨渲染时各声部电平是"配器比例"，不是"发行电平"，所以母带必须做两件事：
- *  1. 削掉 30Hz 以下的直流与超低频（采样库的低频隆隆声会白吃动态余量）；
- *  2. 用 tanh 软限幅代替硬 clip，强奏段落的铜管/定音鼓不会削出方波毛刺。
+ * 为什么需要压缩：分轨渲染出来的只是"配器比例"，各声部峰值叠加后动态范围偏大，
+ * 弱奏段落听不清、强奏段落顶到限幅器。轻压缩（2:1 左右）把整体拉到同一条"响度基线"，
+ * 再交给限幅器处理残余峰值，听感才像成品而不是工程文件。
+ *
+ * 为什么需要响度目标：流行 −14 dBFS(RMS)、交响 −18 dBFS 是两条不同的行业习惯。
+ * 之前只有软限幅，结果流行 −11.9、交响 −11.7 —— 交响被压得跟流行一样响，动态全丢了。
+ *
+ * 注意：这里的"响度"用整段 RMS 近似，不是 EBU R128 的 LUFS。
+ * 验收脚本也用 RMS，两者口径一致，不会出现"报告说达标、听起来不对"。
  */
 
 /** 一阶高通（去直流/超低频） */
@@ -20,20 +26,114 @@ function highpass(ch, sr, fc) {
   }
 }
 
-export function master(buf, sr, cfg) {
+/**
+ * 立体声联动压缩（feed-forward，峰值检测 + 软拐点）。
+ * 立体声联动是硬要求：左右独立压缩会把居中声部推到一边，声像会晃。
+ */
+function compress(L, R, sr, cfg) {
+  const thrDb = cfg.threshold != null ? cfg.threshold : -20;
+  const ratio = cfg.ratio != null ? cfg.ratio : 2;
+  const kneeDb = cfg.kneeDb != null ? cfg.kneeDb : 6;
+  const atk = Math.exp(-1 / (Math.max(0.0005, cfg.attack || 0.012) * sr));
+  const rel = Math.exp(-1 / (Math.max(0.01, cfg.release || 0.18) * sr));
+  const makeup = cfg.makeup || 0;
+  const half = Math.max(0.5, kneeDb / 2);
+  const slope = 1 - 1 / ratio;
+
+  let env = 0;
+  let maxGr = 0;
+  for (let i = 0; i < L.length; i++) {
+    const x = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+    // 峰值包络：起音快、释放慢
+    env = x > env ? atk * env + (1 - atk) * x : rel * env + (1 - rel) * x;
+    const xDb = 20 * Math.log10(Math.max(env, 1e-9));
+
+    // 软拐点：拐点内二次插值，拐点外按斜率压缩，两端斜率连续
+    let grDb = 0;
+    if (xDb > thrDb + half) grDb = (thrDb - xDb) * slope;
+    else if (xDb > thrDb - half) {
+      const t = xDb - (thrDb - half);
+      grDb = -slope * (t * t) / (4 * half);
+    }
+    if (grDb < -48) grDb = -48;
+    if (-grDb > maxGr) maxGr = -grDb;
+
+    const g = Math.pow(10, (grDb + makeup) / 20);
+    L[i] *= g;
+    R[i] *= g;
+  }
+  return maxGr;
+}
+
+/**
+ * 滑动窗口最小值（单调队列，O(n)）。
+ * 用于前视限幅：在峰值到达前就准备好增益，避免瞬态被削出咔哒。
+ */
+function slidingMin(arr, win) {
+  const n = arr.length;
+  const out = new Float32Array(n);
+  const dq = new Int32Array(n);
+  let head = 0, tail = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    while (tail > head && arr[dq[tail - 1]] >= arr[i]) tail--;
+    dq[tail++] = i;
+    const lo = i + win - 1;
+    while (dq[head] > lo) head++;
+    out[i] = arr[dq[head]];
+  }
+  return out;
+}
+
+/**
+ * 前视峰值限幅：阈值以下完全线性，只削超过 ceiling 的峰。
+ *
+ * 这一点很关键。原来用 tanh 对整段信号做波形整形，等于给全曲加了一层软压缩，
+ * 弱奏被抬起来、强奏被压下去，crest 直接从 16dB 掉到 12dB —— 动态就没了。
+ * 真限幅器只动峰值，不动其余部分，crest 才能保住。
+ */
+function limitStereo(L, R, sr, ceiling, cfg = {}) {
+  const n = L.length;
+  const la = Math.max(1, Math.round((cfg.lookahead != null ? cfg.lookahead : 0.002) * sr));
+  const rel = Math.exp(-1 / (Math.max(0.01, cfg.release || 0.12) * sr));
+
+  // 1. 逐点所需增益
+  const gain = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+    gain[i] = x > ceiling ? ceiling / x : 1;
+  }
+  // 2. 前视窗口最小值：保证峰值到来之前增益已经降到位
+  const look = slidingMin(gain, la);
+
+  // 3. 增益平滑（下降瞬时、回升缓慢）
+  // look[i] 已经包含 [i, i+la) 的前视最小值，所以增益直接作用在 i 上即可，
+  // 不能再额外延迟 la 个样本 —— 那样会让峰值点拿到"峰值之后"的增益，反而漏限。
+  let g = 1;
+  for (let i = 0; i < n; i++) {
+    const t = look[i];
+    g = t < g ? t : rel * g + (1 - rel) * t;
+    L[i] *= g;
+    R[i] *= g;
+  }
+}
+
+export function master(buf, sr, cfg = {}) {
   const [L, R] = buf;
   highpass(L, sr, 28);
   highpass(R, sr, 28);
 
-  // 峰值探测（用 99.99 分位，避免单个采样点决定增益）
+  // 1. 轻压缩（配置里没有 compress 就跳过，保持向后兼容）
+  let maxGr = 0;
+  if (cfg.compress) maxGr = compress(L, R, sr, cfg.compress);
+
+  // 2. 峰值探测（用 99.9 分位，避免单个采样点决定增益）
   const probe = [];
   const stepN = Math.max(1, Math.floor(L.length / 40000));
   for (let i = 0; i < L.length; i += stepN) probe.push(Math.max(Math.abs(L[i]), Math.abs(R[i])));
   probe.sort((a, b) => a - b);
   const peak = probe[Math.floor(probe.length * 0.999)] || 1;
 
-  // 立体声宽度（M/S）：声部 pan 摆位之外再整体拉宽，
-  // 流行乐实测相关度 0.95 会听成"单声道"，1.25 倍 side 能到 0.8 左右。
+  // 3. 立体声宽度（M/S）：声部 pan 摆位之外再整体拉宽
   const width = cfg.width != null ? cfg.width : 1.0;
   if (width !== 1.0) {
     for (let i = 0; i < L.length; i++) {
@@ -44,24 +144,64 @@ export function master(buf, sr, cfg) {
     }
   }
 
-  const drive = cfg.drive != null ? cfg.drive : 0.1;
+  // 4. 前视限幅：先把整体抬到峰值刚好触到 ceiling，再削掉越界的峰
   const ceiling = cfg.ceiling != null ? cfg.ceiling : 0.94;
-  const pre = Math.min(4, (ceiling / Math.max(peak, 1e-6)) * (1 + drive));
-  const k = 1 + drive * 8;
-  const norm = Math.tanh(k);
-
-  for (let i = 0; i < L.length; i++) {
-    L[i] = Math.tanh(L[i] * pre * k) / norm * ceiling;
-    R[i] = Math.tanh(R[i] * pre * k) / norm * ceiling;
+  const headroomGain = Math.min(8, ceiling / Math.max(peak, 1e-6));
+  if (headroomGain > 1.0001) {
+    for (let i = 0; i < L.length; i++) { L[i] *= headroomGain; R[i] *= headroomGain; }
   }
+  limitStereo(L, R, sr, ceiling, cfg.limiter || {});
 
-  // 实测峰值与 RMS（报告用；不要拿 ceiling 冒充峰值）
+  // 5. 响度目标：按整段 RMS 归一到 targetLufs，并用峰值上限兜底
   let sum = 0, outPeak = 0;
   for (let i = 0; i < L.length; i++) {
     sum += L[i] * L[i] + R[i] * R[i];
     const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
     if (a > outPeak) outPeak = a;
   }
-  const rms = Math.sqrt(sum / (L.length * 2));
-  return { peak: outPeak, rms, rmsDb: 20 * Math.log10(Math.max(rms, 1e-9)) };
+  let rms = Math.sqrt(sum / Math.max(1, L.length * 2));
+  let rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
+  let loudGainDb = 0;
+
+  if (cfg.targetLufs != null && rmsDb > -60) {
+    let gainDb = cfg.targetLufs - rmsDb;
+    // 增益先按峰值上限约束，避免为了凑响度把限幅器顶爆
+    const roomDb = 20 * Math.log10(ceiling / Math.max(outPeak, 1e-6));
+    if (gainDb > roomDb) gainDb = Math.max(roomDb, -12);
+    // 峰值下限：素材动态不足时，宁可牺牲一点响度目标也不要把文件做得过轻
+    const minPeak = cfg.minPeak != null ? cfg.minPeak : 0.72;
+    const peakFloorDb = 20 * Math.log10(minPeak / Math.max(outPeak, 1e-6));
+    if (gainDb < peakFloorDb) gainDb = peakFloorDb;
+    loudGainDb = Math.max(-12, Math.min(12, gainDb));
+    if (Math.abs(loudGainDb) > 0.05) {
+      const g = Math.pow(10, loudGainDb / 20);
+      sum = 0; outPeak = 0;
+      for (let i = 0; i < L.length; i++) {
+        L[i] *= g; R[i] *= g;
+        sum += L[i] * L[i] + R[i] * R[i];
+        const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+        if (a > outPeak) outPeak = a;
+      }
+      rms = Math.sqrt(sum / Math.max(1, L.length * 2));
+      rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
+    }
+  }
+
+  // 兜底：任何情况下都不许超过 ceiling
+  if (outPeak > ceiling) {
+    const g = ceiling / outPeak;
+    for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
+    outPeak = ceiling;
+    rms *= g;
+    rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
+  }
+
+  return {
+    peak: outPeak,
+    rms,
+    rmsDb,
+    gainReductionDb: +maxGr.toFixed(1),
+    loudnessGainDb: +loudGainDb.toFixed(1),
+    target: cfg.targetLufs != null ? cfg.targetLufs : null,
+  };
 }

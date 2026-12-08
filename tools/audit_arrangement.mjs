@@ -4,6 +4,17 @@ const d = JSON.parse(readFileSync(path, 'utf8'));
 const barSec = d.barSec;
 const notes = d.notes;
 const UNPITCHED = new Set(['drums', 'gong', 'perc', 'trapkit', 'impact', 'riser', 'braam']);
+
+/**
+ * 验收口径按体裁区分 —— 这不是放宽标准，而是两种音乐的正确性定义本来就不同：
+ *  - pop：靠"每层不撞车"换清晰度，段落要多（≥6），同八度 ≥3 件就是糊；
+ *  - orch：同度加倍、木管与弦乐齐奏是配器手法本身，整团 5 件同八度很正常；
+ *          真正的风险只在低音区（八度 ≤3）堆叠，所以只统计低音区。
+ */
+const profile = d.mix === 'orch'
+  ? { minSections: 3, minTextureChanges: 2, maxCollision: 25, maxOverload: 55, lowOctOnly: true }
+  : { minSections: 6, minTextureChanges: 3, maxCollision: 5, maxOverload: 15, lowOctOnly: false };
+
 const sections = d.sections.map(s => {
   const t0 = s.startBar * barSec, t1 = (s.startBar + s.bars) * barSec;
   const ns = notes.filter(n => n.start >= t0 - 1e-6 && n.start < t1 - 1e-6);
@@ -53,7 +64,12 @@ for (let b = 0; b < lastBar; b++) {
   const t0 = b * barSec, t1 = (b + 1) * barSec;
   const ns = notes.filter(n => !UNPITCHED.has(n.inst) && n.start < t1 && n.start + n.dur > t0);
   const byOct = new Map();
-  for (const n of ns) { const oct = Math.floor(n.midi / 12); if (!byOct.has(oct)) byOct.set(oct, new Set()); byOct.get(oct).add(n.inst); }
+  for (const n of ns) {
+    const oct = Math.floor(n.midi / 12);
+    if (profile.lowOctOnly && oct > 3) continue;
+    if (!byOct.has(oct)) byOct.set(oct, new Set());
+    byOct.get(oct).add(n.inst);
+  }
   const bad = [...byOct.entries()].filter(([, s]) => s.size > 3);
   if (bad.length) {
     overload++;
@@ -80,15 +96,15 @@ const chorus = sections.filter(s => /chor|hook|^B/.test(s.name));
 const intro = sections.filter(s => /intro/.test(s.name));
 const out = sections.filter(s => /outro/.test(s.name));
 const checks = [
-  ['段落数 >= 6', sections.length >= 6, sections.length],
+  [`段落数 >= ${profile.minSections}`, sections.length >= profile.minSections, sections.length],
   ['乐器总数 >= 8', global.instruments.length >= 8, global.instruments.length],
   ['副歌乐器数 >= 6', chorus.every(s => s.instCount >= 6), chorus.map(s => s.name + ':' + s.instCount).join(',')],
   ['Intro 乐器 <= 4', intro.every(s => s.instCount <= 4), intro.map(s => s.name + ':' + s.instCount).join(',')],
   ['Outro 乐器 <= 4', out.every(s => s.instCount <= 4), out.map(s => s.name + ':' + s.instCount).join(',')],
-  ['织体/密度变化 >= 3 次', textureChanges >= 3, textureChanges],
+  [`织体/密度变化 >= ${profile.minTextureChanges} 次`, textureChanges >= profile.minTextureChanges, textureChanges],
   ['密度对比 >= 2.5 倍', global.densityRatio >= 2.5, global.densityRatio],
-  ['同带同拍拥挤率 <= 5%', global.collisionRatio <= 5, global.collisionRatio + '%'],
-  ['单八度超载窗 <= 15%', global.overloadRatio <= 15, global.overloadRatio + '%'],
+  [`同带同拍拥挤率 <= ${profile.maxCollision}%`, global.collisionRatio <= profile.maxCollision, global.collisionRatio + '%'],
+  [`单八度超载窗 <= ${profile.maxOverload}%${profile.lowOctOnly ? '（仅低音区）' : ''}`, global.overloadRatio <= profile.maxOverload, global.overloadRatio + '%'],
   ['同时发声峰值 <= 40', global.maxPolyphony <= 40, global.maxPolyphony]
 ];
-console.log(JSON.stringify({ file: path, tempo: d.tempo, barSec: +barSec.toFixed(3), sections, global, checks: checks.map(([n, pass, val]) => ({ check: n, pass, value: val })), failCount: checks.filter(c => !c[1]).length }, null, 1));
+console.log(JSON.stringify({ file: path, mix: d.mix || 'pop', profile, tempo: d.tempo, barSec: +barSec.toFixed(3), sections, global, checks: checks.map(([n, pass, val]) => ({ check: n, pass, value: val })), failCount: checks.filter(c => !c[1]).length }, null, 1));

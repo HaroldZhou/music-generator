@@ -48,28 +48,41 @@
 
 ## 4. 引擎怎么实现
 
-`src/core/voice.mjs` 的采样路径新增：
+`src/core/voice.mjs` 的采样路径支持这些字段：
 - `note.legato`：句内音不重新起音（淡入 2ms）；
 - `note.attackSkip`：跳过采样起音段（秒），接前音；
 - `note.release`：覆盖默认释放；句内 0.015s，句尾 0.25–0.35s；
 - `note.vibDepth / vibRate / vibDelay`：延迟颤音；
 - `note.glideFrom / glideTime`：滑音（音分，指数收敛）。
 
-应用流程：**写谱 → 标记乐句 → check_idioms → apply_xiao_phrasing（或 composer 直接标）→ render**。
+**v1.1 起这些字段不再手写**：`src/composer/phrasing.mjs` 按乐器族（吹管/铜管/弓弦/弹拨/键盘/
+贝斯/鼓）自动标记，`renderScore()` 默认调用，所有编曲器共用。规则表：
+
+| 族 | 断句 | 连奏阈值 | 颤音 | 滑音 | 力度弧线 |
+|---|---|---|---|---|---|
+| wind（箫/唢呐/长笛/双簧管…） | 0.42s | 60ms | 16 音分，延迟 0.22s | 45 音分 | ±0.24 |
+| brass（圆号/小号/长号/大号） | 0.50s | 50ms | 9 音分，延迟 0.30s | 30 音分 | ±0.18 |
+| bowed（弦乐五部/二胡） | 0.50s | 70ms | 11 音分，延迟 0.26s | 40 音分 | ±0.22 |
+| bass（贝斯/808） | 0.80s | 50ms | 无 | 22 音分 | ±0.10 |
+| plucked / keys | 0.60s | 不连奏 | 无 | 无 | ±0.14（滚奏/扫弦代替） |
+| drums | — | — | — | — | 只做 swing 与鬼音微抖 |
+
+应用流程：**写谱 → renderScore（自动套用演奏法）→ 渲 WAV**。
+要关掉：`renderScore(score, { library, phrasing: false })`，或谱里写 `phrasing: false`。
 
 ## 5. 试听与应用
 
-- **A/B 对照**：[out/xiao_ab.wav](../out/xiao_ab.wav)
+- **A/B 对照**：[out/xiao_ab.wav](../out/xiao_ab.wav)（v1.1 之前手写的对照实验）
   - 0–14s：新手（逐音起音、间隙、平力度）；
   - 16–30s：熟练（连奏、attackSkip、延迟颤音、滑音、句法力度）。
-- **应用到整首**：[out/china_trap_xiao.wav](../out/china_trap_xiao.wav)（2:46）
-  - 箫 124 音、11 个乐句全部按上述规则标记；
-  - 其余乐器仍是上一版。
+- **规则化之后**：三首曲子（`pop` / `orchestra` / `trap`）全部自动套用，不再需要单独的
+  `apply_xiao_phrasing.mjs`。
 
 ## 6. 还没解决
 
 - 唢呐仍只有 long 采样，短句靠硬切，不够地道；
-- 二胡的换弓/滑音尚未做成自动规则；
-- 声场仍窄（stereoCorr 0.99）、单八度超载 24.6%；
-- 这些是下一步：**先补唢呐 staccato / 二胡短弓，再做声部与声场**。
+- 二胡的换弓痕迹尚未单独建模（目前用弓弦通用规则近似，滑音已自动）；
+- 民乐采样全是单声道，国风曲 stereoCorr 只能到 0.80；
+- 下一步：**补唢呐 staccato / 二胡短弓采样**，再做声部与声场。
+
 

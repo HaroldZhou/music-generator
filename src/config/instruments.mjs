@@ -499,22 +499,33 @@ export const GROUPS = {
   orch: ['vln1', 'vln2', 'vla', 'vc', 'cb', 'svln', 'fl', 'ob', 'cl', 'bsn', 'picc', 'hn', 'tpt', 'tbn', 'tuba', 'timp', 'bd', 'snare', 'cym', 'xyl', 'tubbell', 'tri', 'bcl', 'btbn', 'afl', 'bfl', 'marimba', 'vibes', 'gong', 'crotales'],
 };
 
-/** 混音总线预设：流行更紧、交响更宽更长混响 */
+/** 混音总线预设：流行更紧、交响更宽更长混响；targetLufs 是整段 RMS 目标 */
 export const MIX = {
   pop: {
     reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9 },
-    master: { drive: 0.15, ceiling: 0.94, width: 1.25, targetLufs: -14 },
+    master: {
+      drive: 0.15, ceiling: 0.94, width: 1.15, targetLufs: -13.5, minPeak: 0.78,
+      compress: { threshold: -25, ratio: 3.5, kneeDb: 7, attack: 0.0012, release: 0.08 },
+    },
   },
   modern: {
     reverb: { seconds: 1.8, decay: 2.8, preDelay: 0.018, mix: 0.20, width: 0.95 },
-    master: { drive: 0.15, ceiling: 0.91, width: 1.0, targetLufs: -14 },
+    master: {
+      drive: 0.15, ceiling: 0.91, width: 1.1, targetLufs: -13.5, minPeak: 0.78,
+      compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
+    },
   },
   wide: {
     reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0 },
-    master: { drive: 0.12, ceiling: 0.91, width: 1.8, targetLufs: -14 },
+    master: {
+      drive: 0.12, ceiling: 0.91, width: 1.5, targetLufs: -13, minPeak: 0.78,
+      compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
+    },
   },
   orch: {
     reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0 },
-    master: { drive: 0.06, ceiling: 0.92, width: 1.35, targetLufs: -18 },
+    master: {
+      drive: 0.06, ceiling: 0.92, width: 1.35, targetLufs: -16, minPeak: 0.8,
+    },
   },
 };
