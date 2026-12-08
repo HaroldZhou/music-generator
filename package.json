@@ -16,6 +16,7 @@
     "samples": "python tools/import_vcsl.py && python tools/fetch_samples.py && python tools/build_manifest.py",
     "theory": "node tools/verify_theory.mjs",
     "test": "node tools/verify_theory.mjs && npm run render && npm run verify",
-    "roles": "node tools/analyze_roles.mjs out/pop.score.json --top 6"
+    "roles": "node tools/analyze_roles.mjs out/pop.score.json --top 6",
+    "scale": "node tools/analyze_scale.mjs out/trap.score.json --tonic 2"
   }
 }

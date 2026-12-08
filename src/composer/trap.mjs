@@ -74,7 +74,7 @@ export function composeTrap(opt = {}) {
       const line = realizePhrase({
         motif: isHook ? MOTIFS.lift : MOTIFS.lyric,
         scale: SCALE, keyMidi: KEY,
-        register: isHook ? 12 : 5,
+        register: isHook ? 24 : 12,
         bars: slice.length, beat,
         startTime: slice[0].t0,
         chords: slice.map(g => ({ root: g.chord.root, q: g.chord.q })),
