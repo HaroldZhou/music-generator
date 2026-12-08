@@ -49,6 +49,65 @@ export const PROGRESSIONS = {
   cinematic: [{ deg: 0, q: 'min' }, { deg: 5, q: 'maj' }, { deg: 2, q: 'maj' }, { deg: 4, q: 'min' }],
 };
 
+/**
+ * 万能和弦进行（用音级序号表示，0 = 主和弦）。
+ *
+ * 这些是流行/华语/日系里被验证过成千上万次的走向，直接拿来用比自己硬凑和弦安全得多：
+ *  - canon 卡农（黄金八和弦）1-5-6-3-4-1-4-5：8 小节刚好一遍，适合主歌铺陈；
+ *  - 4536251：从下属开始、层层推进，副歌最常用（《可惜不是你》《淘汰》）；
+ *  - 1645 / 6415 / 4536 / 2516：4 小节循环，适合短段落与过门。
+ *
+ * 注意：这里只写级数，和弦性质由调式自动推导（见 realizeProgression），
+ * 所以同一份走向在大调和小调下会自动得到正确的大三/小三。
+ */
+export const UNIVERSAL = {
+  canon: [0, 4, 5, 2, 3, 0, 3, 4],
+  p4536251: [3, 4, 2, 5, 1, 4, 0],
+  p1645: [0, 5, 3, 4],
+  p6415: [5, 3, 0, 4],
+  p4536: [3, 4, 2, 5],
+  p2516: [1, 4, 0, 5],
+  p1564: [0, 4, 5, 3],
+};
+
+/**
+ * 把级数走向落实成和弦。
+ *
+ * 两条编曲常识写进代码：
+ *  1. 减三和弦（小调 ii°）在流行里几乎不用，替换成小三和弦，避免刺耳；
+ *  2. 小调的属和弦（v 级）是自然小调的"软属"，解决感弱；
+ *     终止前把它升成大三/属七（借和声小调），终止才立得住。
+ *
+ * @param {number} rootMidi 主音 MIDI
+ * @param {number[]} scale 音阶半音数组
+ * @param {number[]} degrees 级数序列（0 起）
+ * @param {{majorDominant?:boolean, dom7?:boolean}} opts
+ * @returns {Array<{deg:number,q:string,root:number}>}
+ */
+export function realizeProgression(rootMidi, scale, degrees, opts = {}) {
+  const out = [];
+  for (let i = 0; i < degrees.length; i++) {
+    const deg = degrees[i];
+    const next = degrees[(i + 1) % degrees.length];
+    let q = triadQuality(scale, deg);
+    if (q === 'dim') q = 'min';
+    if (q === 'aug') q = 'maj';
+    // 属 → 主 的解决：把 v 升成大（或属七）
+    if (opts.majorDominant !== false && next === 0 && (deg === 4 || deg === 6)) {
+      q = opts.dom7 ? 'dom7' : 'maj';
+    }
+    out.push({ deg, q, root: degreeToMidi(rootMidi, scale, deg) });
+  }
+  return out;
+}
+
+/** 把走向按小节数循环铺开，返回每小节一个和弦 */
+export function spreadProgression(chords, bars) {
+  const out = [];
+  for (let b = 0; b < bars; b++) out.push(chords[b % chords.length]);
+  return out;
+}
+
 export function degreeToMidi(root, scale, deg) {
   const oct = Math.floor(deg / scale.length);
   const idx = ((deg % scale.length) + scale.length) % scale.length;

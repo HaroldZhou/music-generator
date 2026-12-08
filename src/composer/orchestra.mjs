@@ -87,10 +87,11 @@ export function composeOrchestra(opt = {}) {
     if (!thin) add('cb', root - 12, t0, bar * 0.96, 0.5, { art: 'long' });
 
     // 内声部：A 段只留 vla，B/C 再加 vln2
-    add('vla', chord[1], t0, bar * 0.94, thin ? 0.34 : 0.44, { art: 'long' });
+    add('vla', chord[1], t0, bar * 0.44, thin ? 0.34 : 0.42, { art: 'long' });
+    add('vla', chord[2], t0 + 2 * beat, bar * 0.44, thin ? 0.3 : 0.38, { art: 'long' });
     if (!thin) {
-      add('vln2', chord[2], t0, bar * 0.7, 0.42, { art: 'long' });
-      if (b % 2 === 0) add('vln2', chord[0] + 12, t0 + 2.5 * beat, bar * 0.3, 0.38, { art: 'long' });
+      add('vln2', chord[2] + 12, t0, bar * 0.7, 0.4, { art: 'long' });
+      if (b % 2 === 0) add('vln2', chord[0] + 24, t0 + 2.5 * beat, bar * 0.3, 0.36, { art: 'long' });
     }
 
     // 木管：长笛与 vln1 齐奏（音色加亮），ob 应答，cl/bsn 补和声
@@ -100,9 +101,9 @@ export function composeOrchestra(opt = {}) {
         const fm = n.midi + 12 <= 96 ? n.midi + 12 : n.midi;
         add('fl', fm, n.start, n.dur, 0.4, { art: 'long' });
       }
-      add('ob', chord[1] + 12, t0 + 2 * beat, beat * 1.8, 0.4, { art: 'long' });
-      add('cl', chord[2] - 12, t0, bar * 0.9, 0.34, { art: 'long' });
-      add('bsn', root + 12, t0, bar * 0.9, 0.38, { art: 'long' });
+      if (b % 2 === 1) add('ob', chord[1] + 12, t0 + 3 * beat, beat * 0.8, 0.36, { art: 'long' });
+      for (const bt of [1.5, 3.5]) add('cl', chord[2] - 12, t0 + bt * beat, beat * 0.38, 0.28, { art: 'short' });
+      if (b % 2 === 0) add('bsn', root + 12, t0, bar * 0.92, 0.36, { art: 'long' });
       if (isLast) for (let k = 0; k < 3; k++) add('cl', chord[0], t0 + (2 + k * 0.5) * beat, beat * 0.35, 0.38, { art: 'short' });
       if (b % 2 === 0) add('bcl', root, t0, bar * 0.95, 0.3, { art: 'long' });
       add('afl', chord[0] + 24, t0 + 2 * beat, beat * 1.6, 0.26, { art: 'long' });
@@ -111,8 +112,8 @@ export function composeOrchestra(opt = {}) {
 
     // 铜管：hn 中声部，tpt 加倍旋律，tbn/tuba 低音
     if (sec.brass) {
-      add('hn', chord[1], t0, bar * 0.95, 0.48, { art: 'long' });
-      add('hn', chord[2], t0, bar * 0.95, 0.44, { art: 'long' });
+      add('hn', chord[1], t0 + beat, beat * 0.9, 0.46, { art: 'long' });
+      add('hn', chord[2], t0 + 3 * beat, beat * 0.9, 0.42, { art: 'long' });
       const mel = notes.filter(n => n.inst === 'vln1' && n.start >= t0 - 1e-6 && n.start < t0 + bar - 1e-6);
       for (const n of mel) add('tpt', n.midi - 12, n.start, n.dur, 0.4, { art: 'long' });
       if (mel.length) {

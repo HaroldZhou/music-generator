@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风音乐生成引擎（零依赖）",
@@ -15,6 +15,7 @@
     "manifest": "python tools/build_manifest.py",
     "samples": "python tools/import_vcsl.py && python tools/fetch_samples.py && python tools/build_manifest.py",
     "theory": "node tools/verify_theory.mjs",
-    "test": "node tools/verify_theory.mjs && npm run render && npm run verify"
+    "test": "node tools/verify_theory.mjs && npm run render && npm run verify",
+    "roles": "node tools/analyze_roles.mjs out/pop.score.json --top 6"
   }
 }
