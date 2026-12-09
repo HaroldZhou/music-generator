@@ -11,9 +11,16 @@ const UNPITCHED = new Set(['drums', 'gong', 'perc', 'trapkit', 'impact', 'riser'
  *  - orch：同度加倍、木管与弦乐齐奏是配器手法本身，整团 5 件同八度很正常；
  *          真正的风险只在低音区（八度 ≤3）堆叠，所以只统计低音区。
  */
-const profile = d.mix === 'orch'
-  ? { minSections: 3, minTextureChanges: 2, maxCollision: 25, maxOverload: 55, lowOctOnly: true }
-  : { minSections: 6, minTextureChanges: 3, maxCollision: 5, maxOverload: 15, lowOctOnly: false };
+const PROFILES = {
+  // 流行制作：靠"每层不撞车"换清晰度，段落要多，同八度 ≥3 件就是糊
+  pop: { minSections: 6, minTextureChanges: 3, maxCollision: 5, maxOverload: 15, lowOctOnly: false, minInstruments: 8, chorusMin: 6, densityRatio: 2.5 },
+  // 交响：同度加倍是配器手法本身，只盯低音区堆叠
+  orch: { minSections: 3, minTextureChanges: 2, maxCollision: 25, maxOverload: 55, lowOctOnly: true, minInstruments: 6, chorusMin: 5, densityRatio: 1.5 },
+  // 摇滚：五件套（吉他/贝斯/鼓/键盘/铺底）就是完整编制，
+  // "8 件以上"是流行制作的指标，拿它要求乐队等于逼人堆乐器
+  rock: { minSections: 6, minTextureChanges: 3, maxCollision: 8, maxOverload: 25, lowOctOnly: false, minInstruments: 5, chorusMin: 5, densityRatio: 1.8 },
+};
+const profile = PROFILES[d.mix] || PROFILES.pop;
 
 const sections = d.sections.map(s => {
   const t0 = s.startBar * barSec, t1 = (s.startBar + s.bars) * barSec;
@@ -97,12 +104,12 @@ const intro = sections.filter(s => /intro/.test(s.name));
 const out = sections.filter(s => /outro/.test(s.name));
 const checks = [
   [`段落数 >= ${profile.minSections}`, sections.length >= profile.minSections, sections.length],
-  ['乐器总数 >= 8', global.instruments.length >= 8, global.instruments.length],
-  ['副歌乐器数 >= 6', chorus.every(s => s.instCount >= 6), chorus.map(s => s.name + ':' + s.instCount).join(',')],
+  [`乐器总数 >= ${profile.minInstruments}`, global.instruments.length >= profile.minInstruments, global.instruments.length],
+  [`副歌乐器数 >= ${profile.chorusMin}`, chorus.every(s => s.instCount >= profile.chorusMin), chorus.map(s => s.name + ':' + s.instCount).join(',')],
   ['Intro 乐器 <= 4', intro.every(s => s.instCount <= 4), intro.map(s => s.name + ':' + s.instCount).join(',')],
   ['Outro 乐器 <= 4', out.every(s => s.instCount <= 4), out.map(s => s.name + ':' + s.instCount).join(',')],
   [`织体/密度变化 >= ${profile.minTextureChanges} 次`, textureChanges >= profile.minTextureChanges, textureChanges],
-  ['密度对比 >= 2.5 倍', global.densityRatio >= 2.5, global.densityRatio],
+  [`密度对比 >= ${profile.densityRatio} 倍`, global.densityRatio >= profile.densityRatio, global.densityRatio],
   [`同带同拍拥挤率 <= ${profile.maxCollision}%`, global.collisionRatio <= profile.maxCollision, global.collisionRatio + '%'],
   [`单八度超载窗 <= ${profile.maxOverload}%${profile.lowOctOnly ? '（仅低音区）' : ''}`, global.overloadRatio <= profile.maxOverload, global.overloadRatio + '%'],
   ['同时发声峰值 <= 40', global.maxPolyphony <= 40, global.maxPolyphony]

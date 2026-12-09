@@ -19,13 +19,72 @@ export function nameToMidi(name) {
   return (parseInt(m[3], 10) + 1) * 12 + base + acc;
 }
 
+/**
+ * 音阶表。
+ *
+ * 西方七声在前，中国调式在后。中国调式的数组都是「相对主音」的半音偏移，
+ * 所以同一个数组配上不同主音就是不同的调。注意五声调式的五个音**不是**
+ * 七声音阶删两个音那么简单——五声的每一个音都能当主音，主音变了调式名就变了：
+ *
+ *   宫调式 0 2 4 7 9   （大调色彩，最"正"）
+ *   商调式 0 2 5 7 10  （略带忧郁，常用在叙述段）
+ *   角调式 0 3 5 8 10  （最少用，色彩偏暗）
+ *   徵调式 0 2 5 7 9   （明亮开阔）
+ *   羽调式 0 3 5 7 10  （小调色彩，国风流行最常用）
+ *
+ * 后三个七声调式是「五声 + 两个偏音」，用来给五声骨架加经过音与和声色彩。
+ */
 export const SCALES = {
   minor: [0, 2, 3, 5, 7, 8, 10],
   major: [0, 2, 4, 5, 7, 9, 11],
   dorian: [0, 2, 3, 5, 7, 9, 10],
   mixolydian: [0, 2, 4, 5, 7, 9, 10],
   harmonicMinor: [0, 2, 3, 5, 7, 8, 11],
+  /* ── 中国五声 ── */
+  pentatonicGong: [0, 2, 4, 7, 9],
+  pentatonicShang: [0, 2, 5, 7, 10],
+  pentatonicJue: [0, 3, 5, 8, 10],
+  pentatonicZhi: [0, 2, 5, 7, 9],
+  pentatonicYu: [0, 3, 5, 7, 10],
+  /* ── 中国七声（五声 + 偏音，均以宫为主音）── */
+  qingyue: [0, 2, 4, 5, 7, 9, 11],   // 清乐：加清角(5)与变宫(11)，等于自然大调
+  yayue: [0, 2, 4, 6, 7, 9, 11],     // 雅乐：加变徵(6)，古雅、偏"宫廷"
+  yanyue: [0, 2, 4, 5, 7, 9, 10],    // 燕乐：加闰(10)，偏"民间"、带小调味
 };
+
+/**
+ * 五声调式的「宫音」相对主音的半音偏移。
+ *
+ * 这是算偏音的前提：偏音（清角/变徵/闰/变宫）是相对**宫音**定义的，
+ * 不是相对主音。比如 D 羽调式的宫音是 F，所以 D 羽调式里的 B♭ 是"清角"，
+ * 而 E 是"变宫"——如果按主音算，会把 G、C 误判成偏音。
+ */
+export const GONG_OF = {
+  pentatonicGong: 0,
+  pentatonicShang: 10,
+  pentatonicJue: 8,
+  pentatonicZhi: 5,
+  pentatonicYu: 3,
+};
+
+/** 偏音相对宫音的级数：清角 5 / 变徵 6 / 闰 10 / 变宫 11 */
+export const PIANYIN_DEG = [5, 6, 10, 11];
+
+/**
+ * 求某个调式的偏音音级集合（相对主音）。
+ * @param {string} scaleName 五声调式名（如 'pentatonicYu'）
+ * @returns {number[]} 相对主音的半音偏移，例如 D 羽调式 → [8, 9, 1, 2]（B♭ B C♯ E）
+ */
+export function pianyinOf(scaleName) {
+  const gong = GONG_OF[scaleName];
+  if (gong == null) return [];
+  return [...new Set(PIANYIN_DEG.map((d) => (gong + d) % 12))].sort((a, b) => a - b);
+}
+
+/** 调式是否为五声（5 个音），用于旋律生成时切换"音级→音高"的换算方式 */
+export function isPentatonic(scale) {
+  return Array.isArray(scale) && scale.length === 5;
+}
 
 export const CHORDS = {
   min: [0, 3, 7],

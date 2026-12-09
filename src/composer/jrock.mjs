@@ -1,0 +1,255 @@
+/**
+ * 日式轻摇滚（J-Rock）编曲器。
+ *
+ * 这个曲风的价值在于它同时要求两件引擎以前做不到的事：
+ *
+ *  1. **切分底鼓**。四套鼓最业余的写法是底鼓老实落 1、3 拍——那是进行曲。
+ *     J-Rock 的推进力来自底鼓落在反拍八分与十六分上（0.75 / 1.5 / 2.5 / 3.25），
+ *     配合军鼓死守 2、4 拍，形成"上重下轻"的拉扯感。
+ *
+ *  2. **贝斯走旋律线**。把贝斯当纯根音是流行歌的做法；J-Rock 的贝斯是第二旋律，
+ *     八分音符连续推进，句尾用导音接近下一个和弦根音（approach note）。
+ *
+ * 和声用「王道進行」IV-V-iii-vi（`UNIVERSAL.p4536` 在大调下自动得到）。
+ * 这是日系流行被用得最多的一条走向，从《天体観測》到《前前前世》都是它。
+ *
+ * 分层（一层一件，互不抢位）：
+ *
+ *   层    | 乐器          | 音区   | 作用
+ *   ------|---------------|--------|--------------------------
+ *   旋律  | piano         | 4-5    | 主歌低八度，副歌跳高八度爆发
+ *   节奏  | egtr          | 3-4    | 强力和弦八分音符，主歌闷音、副歌放开
+ *   低音  | ebass         | 2      | 八分音符旋律线 + 句尾导音
+ *   律动  | drums         | —      | 切分底鼓 + 2/4 军鼓 + 十六分踩镲
+ *   铺底  | pad           | 4-5    | 只在副歌，长音托住高频
+ *   点缀  | glock         | 6-7    | 前奏/尾奏各一次
+ *
+ * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
+ */
+import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, rng, clamp } from './theory.mjs';
+import { realizePhrase } from './melody.mjs';
+
+const TEMPO = 168;
+const KEY = 50;                       // D3
+const SCALE = SCALES.major;           // D 大调
+
+/**
+ * 动机写成八分音符为主——J-Rock 的旋律是"音节型"的，
+ * 一个字一个音，不像抒情歌那样拖长音。
+ */
+const JR_MOTIFS = {
+  // 主歌：G4-A4-C5-A4-G4-E4，峰值落在 C5（register 12 → D4 起）
+  verse: [{ d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }],
+  // 副歌：整体抬八度（register 24 → D5 起），峰值 B5。
+  // 注意级数必须留在 0..6：写 7、9 会再叠一个八度，旋律直接冲到 D6 以上。
+  chorus: [{ d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 3, b: 0.5 }, { d: 2, b: 0.5 }, { d: 3, b: 1 }, { d: 0, b: 1 }],
+};
+
+const SECTIONS = [
+  { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.60 },
+  { name: 'verse1', bars: 8, prog: 'p6415', role: 'verse', dyn: 0.78 },
+  { name: 'pre1', bars: 4, prog: 'p4536', role: 'pre', dyn: 0.90 },
+  { name: 'chorus1', bars: 8, prog: 'p4536', role: 'chorus', dyn: 1.0 },
+  { name: 'inter', bars: 4, prog: 'p1645', role: 'inter', dyn: 0.70 },
+  { name: 'verse2', bars: 8, prog: 'p6415', role: 'verse2', dyn: 0.80 },
+  { name: 'pre2', bars: 4, prog: 'p4536', role: 'pre2', dyn: 0.92 },
+  { name: 'chorus2', bars: 8, prog: 'p4536', role: 'chorus2', dyn: 1.0 },
+  { name: 'bridge', bars: 4, prog: 'p2516', role: 'bridge', dyn: 0.68 },
+  { name: 'chorus3', bars: 8, prog: 'p4536', role: 'chorus3', dyn: 1.0, mod: 2 },
+  { name: 'outro', bars: 4, prog: 'p1645', role: 'outro', dyn: 0.52 },
+];
+
+/** 底鼓落点（拍）。反拍与十六分位置越多，推进感越强。 */
+const KICK = {
+  intro: [0, 1.5, 2.5, 3.5],
+  verse: [0, 1.5, 2.5, 3.5],
+  pre: [0, 0.75, 1.5, 2.5, 3.25],
+  chorus: [0, 0.75, 1.5, 2.5, 3.25],
+  bridge: [0, 2.5],
+  outro: [0, 2],
+};
+
+/** 节奏吉他落点（拍）。前奏用切分 riff，主歌全八分闷音，副歌全八分放开。 */
+const GTR = {
+  intro: [0, 0.5, 1.5, 2, 2.5, 3.5],
+  // 主歌用带休止的切分 riff（不是均匀八分）——均匀八分会和旋律抢同一个节奏网格
+  verse: [0, 0.75, 1.5, 2, 2.75, 3.5],
+  pre: [0, 0.5, 1.5, 2, 2.5, 3.25],
+  chorus: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+  inter: [0, 0.5, 1.5, 2, 2.5, 3.5],
+  bridge: [0, 2],
+  outro: [0, 1, 2, 3],
+};
+
+const isChorusRole = (role) => role.startsWith('chorus');
+
+export function composeJrock(opt = {}) {
+  const tempo = opt.tempo || TEMPO;
+  const seed = opt.seed || 5;
+  const r = rng(seed);
+  const beat = 60 / tempo, bar = beat * 4;
+  const notes = [];
+  const add = (inst, midi, start, dur, vel, pan, extra) => {
+    if (!Number.isFinite(midi) || midi < 0 || midi > 127) return;
+    notes.push(Object.assign({ inst, midi: Math.round(midi), start, dur, vel, pan: pan || 0 }, extra || {}));
+  };
+
+  /* ── 网格：每小节一个和弦，转调段落整体升 key ── */
+  const grid = [];
+  let cursor = 0;
+  for (const sec of SECTIONS) {
+    const key = KEY + (sec.mod || 0);
+    const chords = realizeProgression(key, SCALE, UNIVERSAL[sec.prog]);
+    const perBar = spreadProgression(chords, sec.bars);
+    perBar.forEach((c, b) => grid.push({ sec, b, key, t0: (cursor + b) * bar, chord: c }));
+    cursor += sec.bars;
+  }
+  const barsTotal = cursor;
+
+  /* ── 旋律层：钢琴，主歌低八度、副歌高八度 ── */
+  let phraseNo = 0;
+  for (const sec of SECTIONS) {
+    if (!['verse', 'pre', 'chorus', 'verse2', 'pre2', 'chorus2', 'bridge', 'chorus3'].includes(sec.role)) continue;
+    const big = isChorusRole(sec.role);
+    const secGrid = grid.filter((g) => g.sec === sec);
+    for (let p = 0; p * 4 < sec.bars; p++) {
+      const slice = secGrid.slice(p * 4, p * 4 + 4);
+      if (!slice.length) break;
+      const line = realizePhrase({
+        motif: big ? JR_MOTIFS.chorus : JR_MOTIFS.verse,
+        scale: SCALE, keyMidi: slice[0].key,
+        register: big ? 24 : 12,
+        bars: slice.length, beat,
+        startTime: slice[0].t0,
+        chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
+        velBase: big ? 0.62 : 0.48,
+        breath: big ? 0.3 : 0.55,
+        r, phraseIndex: phraseNo, isChorus: big,
+      });
+      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody' });
+      phraseNo++;
+    }
+  }
+
+  /* ── 伴奏层 ── */
+  const scalePcs = new Set(SCALE.map((d) => ((KEY + d) % 12 + 12) % 12));
+  /** 找下一个根音下方最近的自然音级，作为贝斯的接近音（approach note） */
+  const approachBelow = (m) => {
+    for (let k = 1; k <= 3; k++) {
+      const x = m - k;
+      if (scalePcs.has(((x % 12) + 12) % 12)) return x;
+    }
+    return m - 1;
+  };
+
+  for (let i = 0; i < grid.length; i++) {
+    const { sec, b, t0, chord: c } = grid[i];
+    const role = sec.role;
+    const hook = isChorusRole(role);
+    const gtrOn = GTR[role] || GTR.verse;
+    const kickOn = KICK[role] || KICK.verse;
+    const nextChord = grid[i + 1] ? grid[i + 1].chord : c;
+
+    // 前奏前两小节只留一把吉他：先给动机，再让全队进来（密度对比也靠它拉开）
+    const soloIntro = role === 'intro' && b < 2;
+
+    /* 低音层：八分音符旋律线，句尾导音接近下一个根音 */
+    if (!soloIntro) {
+      const bassRoot = c.root - 12;
+      const third = bassRoot + (c.q === 'min' ? 3 : 4);
+      const fifth = bassRoot + 7;
+      const oct = bassRoot + 12;
+      const appr = approachBelow(nextChord.root - 12);
+      const bassLine = [bassRoot, bassRoot, fifth, oct, third, fifth, bassRoot, appr];
+      for (let k = 0; k < 8; k++) {
+        const acc = k === 0 ? 1.0 : k === 4 ? 0.92 : k === 7 ? 0.8 : 0.86;
+        add('ebass', bassLine[k], t0 + k * beat * 0.5, beat * 0.44, (hook ? 0.8 : 0.7) * acc, 0, { art: 'long' });
+      }
+    }
+
+    /* 节奏层：强力和弦。主歌只用根音+五度（两个音），副歌才加八度——
+       八度重复会把吉他推到钢琴旋律所在的音区，两个声部就糊在一起了。 */
+    const gtrRoot = c.root;
+    const power = hook ? [gtrRoot, gtrRoot + 7, gtrRoot + 12] : [gtrRoot, gtrRoot + 7];
+    const open = hook || role === 'inter' || role === 'outro' || (role === 'intro' && !soloIntro);
+    const gtrTimes = soloIntro ? [0, 2] : gtrOn;
+    for (const bt of gtrTimes) {
+      const isDown = Math.abs(bt - Math.round(bt)) < 1e-6;
+      const dur = soloIntro ? bar * 0.42 : open ? beat * (isDown ? 0.62 : 0.42) : beat * 0.16;
+      const vel = (soloIntro ? 0.5 : open ? 0.58 : 0.44) * (isDown ? 1.0 : 0.88);
+      for (const m of power) add('egtr', m, t0 + bt * beat, dur, vel, -0.34, { art: 'long' });
+    }
+
+    /* 律动层：套鼓 */
+    if (!soloIntro) {
+      for (const bt of kickOn) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.86 : 0.72, 0, { piece: 'kick' });
+      add('drums', 38, t0 + beat, 0.1, hook ? 0.7 : 0.58, 0.04, { piece: 'snare' });
+      if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.72 : 0.6, 0.04, { piece: 'snare' });
+      else add('drums', 38, t0 + 2 * beat, 0.1, 0.66, 0.04, { piece: 'snare' });
+
+      const hatStep = hook ? 0.25 : 0.5;
+      const hatN = Math.round(4 / hatStep);
+      for (let k = 0; k < hatN; k++) {
+        const onBeat = Math.abs((k * hatStep) % 1) < 1e-6;
+        add('drums', 42, t0 + k * hatStep * beat, 0.05, onBeat ? 0.36 : 0.26, 0.26, { piece: 'hat' });
+      }
+      if (hook && b % 2 === 1) add('drums', 46, t0 + 3.5 * beat, 0.12, 0.26, 0.3, { piece: 'openhat' });
+      if (hook && b === 0) add('drums', 49, t0, 0.5, 0.44, -0.3, { piece: 'crash' });
+      if (role === 'bridge' && b === 0) add('drums', 49, t0, 0.6, 0.38, -0.3, { piece: 'crash' });
+    }
+
+    /* 木吉他：只在 bridge 做八分扫弦，给"电转木"的段落换色 */
+    if (role === 'bridge') {
+      const acc = chordNotes(c.root - 12, c.q);
+      for (const bt of [0, 1.5, 2, 3.5]) {
+        for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.3, -0.5);
+      }
+    }
+
+    /* 弦乐：只在最后一遍副歌，长音把高频托起来（日系最后一段的标准做法） */
+    if (role === 'chorus3') {
+      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.15, 0.42, { art: 'long' });
+    }
+
+    /* 段落末尾过门：桶鼓三连 */
+    if (b === sec.bars - 1 && (role === 'pre' || role === 'pre2' || role === 'inter')) {
+      for (let k = 0; k < 3; k++) {
+        add('drums', 47, t0 + (3 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.22, { piece: 'tomHigh' });
+      }
+    }
+    if (b === sec.bars - 1 && hook) {
+      add('drums', 45, t0 + 3 * beat, 0.1, 0.5, 0.2, { piece: 'tomMid' });
+      add('drums', 47, t0 + 3.5 * beat, 0.1, 0.56, 0.24, { piece: 'tomHigh' });
+    }
+
+    /* 铺底层：只在副歌，长音托住高频 */
+    if (hook) {
+      const pad = chordNotes(c.root + 12, c.q);
+      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.16, 0.5, { art: 'long' });
+    }
+
+    /* 点缀：钟琴只在前奏末小节与尾奏首小节 */
+    if ((role === 'intro' && b === sec.bars - 1) || (role === 'outro' && b === 0)) {
+      add('glock', c.root + 36, t0, beat * 0.9, 0.12, 0.7);
+    }
+  }
+
+  /* ── 段落力度 ── */
+  for (const n of notes) {
+    const barIdx = Math.floor(n.start / bar + 1e-6);
+    const g = grid[barIdx];
+    n.vel = clamp(n.vel * (g ? g.sec.dyn : 0.75), 0.03, 1);
+  }
+
+  return {
+    name: 'jrock', mix: 'rock', tempo, keyMidi: KEY, scale: 'major',
+    bars: barsTotal, duration: barsTotal * bar + 2.5,
+    // J-Rock 的鼓是直的，不要 swing（默认鼓规则会把反拍踩镲往后推）
+    phrasing: { swing: 0 },
+    sections: SECTIONS.map((s, i) => ({
+      name: s.name, bars: s.bars,
+      startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0),
+    })),
+    notes,
+  };
+}

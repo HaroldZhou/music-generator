@@ -20,12 +20,41 @@
  *
  * 和声：主歌卡农进行、副歌 4536251、过渡 1645（与流行曲共用同一套万能和弦）。
  */
-import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, pianyinOf, rng, clamp } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const TEMPO = 88;
 const KEY = 50;                     // D3
-const SCALE = SCALES.minor;
+/**
+ * 和声用自然小调、旋律用五声羽调式——这是国风流行最标准的做法：
+ * 五声为骨（旋律不出现偏音），偏音为饰（只由和声提供色彩）。
+ *
+ * 之前全曲都用自然小调，旋律里 B♭、E 与五声音阶平起平坐，五声骨架就没了，
+ * 听感立刻变成"西方小调套民乐音色"。
+ */
+const HARMONY = SCALES.minor;
+const MELODY = SCALES.pentatonicYu;   // D–F–G–A–C
+
+/** D 羽调式的偏音音级（Bb/B/Eb/E）。和声里遇到它们就把三音省掉，改成空五度。 */
+const PIAN_PC = new Set(pianyinOf('pentatonicYu').map((d) => ((KEY % 12) + d) % 12));
+
+/**
+ * 国风式和弦排列：三音如果是偏音，直接省掉，只留根音 + 五音。
+ *
+ * 五声里本来就没有三全音，"和弦性质模糊"是国风的常态。古筝/笙的传统奏法
+ * 也偏爱八度与空五度。省掉三音后，和声不再提供 Bb/E 这些偏音，
+ * 整首曲子的音高材料就干净地落在五声之内。
+ */
+function voiceChord(root, q) {
+  const pc = (m) => (((m % 12) + 12) % 12);
+  const all = chordNotes(root, q);                      // [根, 三音, 五音]
+  const kept = all.filter((m) => !PIAN_PC.has(pc(m)));
+  const base = kept.length ? kept : all;
+  if (base.length >= 3) return base;
+  // 上声部只剩两个音时补一个八度撑住织体。低音声部（ebass/808）会弹根音，
+  // 所以上声部省掉根音不会丢和声功能——这是"无根音排列"的常规做法。
+  return [...base, base[0] + 12];
+}
 
 const SECTIONS = [
   { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.62 },
@@ -47,14 +76,14 @@ export function composeTrap(opt = {}) {
   const beat = 60 / tempo, bar = beat * 4;
   const notes = [];
   const add = (inst, midi, start, dur, vel, pan, extra) => {
-    if (midi < 0 || midi > 127) return;
+    if (!Number.isFinite(midi) || midi < 0 || midi > 127) return;
     notes.push(Object.assign({ inst, midi: Math.round(midi), start, dur, vel, pan: pan || 0 }, extra || {}));
   };
 
   const grid = [];
   let cursor = 0;
   for (const sec of SECTIONS) {
-    const chords = realizeProgression(KEY, SCALE, UNIVERSAL[sec.prog], { majorDominant: true });
+    const chords = realizeProgression(KEY, HARMONY, UNIVERSAL[sec.prog], { majorDominant: false });
     const perBar = spreadProgression(chords, sec.bars);
     perBar.forEach((c, b) => {
       grid.push({ sec, b, barIdx: cursor + b, t0: (cursor + b) * bar, chord: c });
@@ -73,7 +102,7 @@ export function composeTrap(opt = {}) {
       if (!slice.length) break;
       const line = realizePhrase({
         motif: isHook ? MOTIFS.lift : MOTIFS.lyric,
-        scale: SCALE, keyMidi: KEY,
+        scale: MELODY, keyMidi: KEY,
         register: isHook ? 24 : 12,
         bars: slice.length, beat,
         startTime: slice[0].t0,
@@ -83,7 +112,7 @@ export function composeTrap(opt = {}) {
         r, phraseIndex: phraseNo, isChorus: isHook,
       });
       const inst = isHook ? 'guzheng' : 'xiao';
-      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, isHook ? -0.55 : -0.3, { art: 'long' });
+      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, isHook ? -0.55 : -0.3, { art: 'long', role: 'melody' });
       phraseNo++;
     }
   }
@@ -94,7 +123,7 @@ export function composeTrap(opt = {}) {
     const role = sec.role;
     const hook = role.startsWith('hook');
     const verse = role === 'verse' || role === 'verse2';
-    const chord = chordNotes(c.root, c.q);
+    const chord = voiceChord(c.root, c.q);
     const bass = chordBass(c.root, c.q) - 24;      // 八度 2
 
     // 和声层：古筝只在主歌/过渡做分解织体；副歌古筝去弹旋律，和声交给管风琴
@@ -175,7 +204,7 @@ export function composeTrap(opt = {}) {
   }
 
   return {
-    name: 'trap', mix: 'wide', tempo, keyMidi: KEY, scale: 'minor',
+    name: 'trap', mix: 'wide', tempo, keyMidi: KEY, scale: 'pentatonicYu',
     bars: cursor, duration: cursor * bar + 3,
     sections: SECTIONS.map((s, i) => ({ name: s.name, bars: s.bars, startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) })),
     notes,

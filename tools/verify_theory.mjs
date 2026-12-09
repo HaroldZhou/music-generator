@@ -4,6 +4,7 @@ import {
   secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
   checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
   beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
+  GONG_OF, pianyinOf,
 } from '../src/composer/theory.mjs';
 let pass = 0, fail = 0; const issues = [];
 const ok = (c, m) => { if (c) pass++; else { fail++; issues.push(m); } };
@@ -17,7 +18,31 @@ eq(midiToName(60), 'C4', 'midiToName 60'); eq(nameToMidi('A#3'), 58, 'nameToMidi
 eq(SCALES.major, [0,2,4,5,7,9,11], 'major scale'); eq(SCALES.minor, [0,2,3,5,7,8,10], 'minor scale');
 eq([0,1,2,3,4,5,6,7].map(d => degreeToMidi(60, SCALES.major, d)), [60,62,64,65,67,69,71,72], 'C major degrees');
 eq(degreeToMidi(60, SCALES.major, -1), 59, 'negative degree');
-for (const [name, s] of Object.entries(SCALES)) eq(s.length, 7, 'scale length ' + name);
+// 音阶结构校验：七声必须 7 个音，五声必须 5 个音；首音为 0、严格升序、不重复、都在一个八度内
+for (const [name, s] of Object.entries(SCALES)) {
+  const want = name.startsWith('pentatonic') ? 5 : 7;
+  eq(s.length, want, 'scale length ' + name);
+  eq(s[0], 0, 'scale starts on tonic ' + name);
+  ok(s.every((v, i) => i === 0 || v > s[i - 1]), 'scale ascending ' + name);
+  ok(s[s.length - 1] < 12, 'scale within octave ' + name);
+}
+
+// 五声调式互为同宫系统：同一个宫音下五种调式的音级集合必须完全相同
+// （C 宫：C D E G A；D 商 / E 角 / G 徵 / A 羽 都是这五个音的不同排列）
+const GONG_SET = [0, 2, 4, 7, 9];
+for (const [name, gongOff] of Object.entries(GONG_OF)) {
+  // 宫音在 tonic 上方 gongOff 个半音，所以相对宫音的音级是 (d - gongOff)
+  const pcs = new Set(SCALES[name].map(d => ((d - gongOff) % 12 + 12) % 12));
+  eq([...pcs].sort((a, b) => a - b), GONG_SET, 'same gong system ' + name);
+}
+// 偏音必须是五声音阶里没有的音级
+for (const name of Object.keys(GONG_OF)) {
+  const penta = new Set(SCALES[name]);
+  ok(pianyinOf(name).every(d => !penta.has(d)), 'pianyin outside pentatonic ' + name);
+  eq(pianyinOf(name).length, 4, 'pianyin count ' + name);
+}
+// D 羽调式的偏音 = Bb / B / Eb / E（这是国风校验的核心口径，写死防止回退）
+eq(pianyinOf('pentatonicYu'), [1, 2, 8, 9], 'D yu pianyin');
 
 // 3. 和弦/转位
 eq(chordNotes(60, 'maj'), [60,64,67], 'maj chord');

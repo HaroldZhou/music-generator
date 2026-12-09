@@ -181,9 +181,9 @@ function phrasePlucked(list, fam, beat, seed) {
 }
 
 /** 鼓：只做 swing 与鬼音的微抖动，重拍不动 */
-function phraseDrums(list, beat, seed) {
+function phraseDrums(list, beat, seed, swingScale = 1) {
   const r = rng(hashSeed('drums' + list[0].inst) ^ seed);
-  const swing = 0.055 * beat;
+  const swing = 0.055 * beat * swingScale;
   let touched = 0;
   for (const n of list) {
     n.phrased = true;
@@ -212,6 +212,8 @@ export function applyPhrasing(score, opts = {}) {
   const beat = 60 / tempo;
   const seed = (opts.seed || 0) >>> 0;
   const only = opts.only ? new Set(opts.only) : null;
+  // swing=0 时鼓完全走直（摇滚/日系轻摇滚要的就是"直"，swing 会让律动变懒）
+  const swingScale = opts.swing != null ? opts.swing : 1;
 
   const groups = new Map();
   for (const n of score.notes) {
@@ -224,7 +226,7 @@ export function applyPhrasing(score, opts = {}) {
   let touched = 0;
   for (const [inst, list] of groups) {
     const fam = familyOf(inst);
-    if (fam === 'drums') touched += phraseDrums(list, beat, seed);
+    if (fam === 'drums') touched += phraseDrums(list, beat, seed, swingScale);
     else if (fam === 'plucked' || fam === 'keys') touched += phrasePlucked(list, fam, beat, seed);
     else if (fam === 'fx') { for (const n of list) n.phrased = true; }
     else touched += phraseSustained(list, fam, beat, seed);

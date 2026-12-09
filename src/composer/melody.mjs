@@ -94,6 +94,20 @@ export function realizePhrase(o) {
   const hi = keyMidi + register + 17;
   const chordOct = Math.round(register / 12);
 
+  // 动机的级数是在七声空间里写的（0..9），五声音阶只有 5 个音，
+  // 必须换算到五声级数空间，否则同样的级数会跳出两个八度。
+  const N = scale.length;
+  const toDeg = N === 7 ? (d) => d : (d) => Math.round((d * N) / 7);
+  // 五声时，和弦音要过滤掉偏音——否则"强拍落和弦音"会把 B♭ 之类的偏音拽进旋律，
+  // 五声骨架就被破坏了（这正是之前 trap 听起来像日本小调的原因之一）。
+  const scalePcs = N === 7 ? null : new Set(scale.map((x) => ((keyMidi + x) % 12 + 12) % 12));
+  const pickTones = (root, q, oct) => {
+    const tones = chordNotes(root, q, oct);
+    if (!scalePcs) return tones;
+    const kept = tones.filter((t) => scalePcs.has((((t % 12) + 12) % 12)));
+    return kept.length ? kept : tones;
+  };
+
   const out = [];
   let t = 0;
   let prevMidi = null;
@@ -108,7 +122,7 @@ export function realizePhrase(o) {
       let dur = Math.min(m.b, limit - t);
       if (dur <= 0.06) break;
 
-      let deg = m.d;
+      let deg = toDeg(m.d);
       let midi = degreeToMidi(keyMidi + register, scale, deg);
 
       // 同音反复：级进挪开，旋律才不走"念经"
@@ -116,9 +130,9 @@ export function realizePhrase(o) {
         deg += r() < 0.5 ? 1 : -1;
         midi = degreeToMidi(keyMidi + register, scale, deg);
       }
-      // 音域折叠
-      while (midi > hi) { deg -= 7; midi = degreeToMidi(keyMidi + register, scale, deg); }
-      while (midi < lo) { deg += 7; midi = degreeToMidi(keyMidi + register, scale, deg); }
+      // 音域折叠（按音阶音数折，七声折 7、五声折 5）
+      while (midi > hi) { deg -= N; midi = degreeToMidi(keyMidi + register, scale, deg); }
+      while (midi < lo) { deg += N; midi = degreeToMidi(keyMidi + register, scale, deg); }
 
       // 强拍落和弦音（不超过四度就拉过去，太远就保留旋律音）
       const inBar = t % 4;
@@ -127,7 +141,7 @@ export function realizePhrase(o) {
         const barIdx = Math.floor(t / 4) % chords.length;
         const c = chords[barIdx];
         if (c) {
-          const tones = chordNotes(c.root, c.q, chordOct);
+          const tones = pickTones(c.root, c.q, chordOct);
           const near = tones.reduce((a, x) => (Math.abs(x - midi) < Math.abs(a - midi) ? x : a), midi);
           if (Math.abs(near - midi) <= 4) midi = near;
         }

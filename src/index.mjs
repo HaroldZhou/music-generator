@@ -1,11 +1,12 @@
 /**
- * 入口：渲染流行与交响各一首，落 WAV 并打印验收指标。
+ * 入口：渲染四首曲子，落 WAV 并打印验收指标。
  *
  * 用法：
- *   node src/index.mjs               # 两首都渲
+ *   node src/index.mjs               # 四首都渲
  *   node src/index.mjs pop           # 只渲流行
  *   node src/index.mjs orch --seed 3 # 只渲交响并换种子
- *   node src/index.mjs trap         # 只渲国风 Trap
+ *   node src/index.mjs trap          # 只渲国风 Trap
+ *   node src/index.mjs jrock         # 只渲日式轻摇滚
  */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -17,6 +18,7 @@ import { encodeWav16 } from './core/wav.mjs';
 import { composePop } from './composer/pop.mjs';
 import { composeOrchestra } from './composer/orchestra.mjs';
 import { composeTrap } from './composer/trap.mjs';
+import { composeJrock } from './composer/jrock.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'out');
@@ -72,6 +74,10 @@ function main() {
   if (want('trap')) {
     console.log('\n[国风 Trap]');
     renderOne(composeTrap({ seed, tempo: 88 }), lib, 'trap');
+  }
+  if (want('jrock')) {
+    console.log('\n[日式轻摇滚]');
+    renderOne(composeJrock({ seed, tempo: 168 }), lib, 'jrock');
   }
 }
 

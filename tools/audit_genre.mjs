@@ -21,6 +21,7 @@
 
 import { readFileSync } from 'node:fs';
 import { getGenre, listGenres, MODES } from '../src/config/genres.mjs';
+import { pianyinOf } from '../src/composer/theory.mjs';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const DRUM_HINT = /kit|drum|kick|snare|hat|perc|cong|taiko|shaker|clap|impact|cym|timp|gong/i;
@@ -88,29 +89,46 @@ export function auditGenre(score, genreId) {
   add('乐器全在白名单内', intruders.length === 0, intruders.length ? intruders.join(', ') : 'ok',
     intruders.length ? `这些乐器不属于${g.name}：${intruders.join(', ')}。混入别的曲风的身份证乐器是最典型的怪异来源` : null);
 
-  /* 3. 调式覆盖率 */
+  /* 3. 调式覆盖率
+        优先只测旋律声部：调式是旋律的属性，和声用偏音是允许的（"五声为骨、偏音为饰"
+        说的是旋律）。编曲器若给音符打了 role:'melody' 标签就用它，否则退回全谱。 */
   const tonic = detectTonic(notes);
   const pitched = notes.filter((n) => !isDrum(n.inst));
-  const H = pitchWeights(pitched);
+  const tagged = pitched.filter((n) => n.role === 'melody');
+  const melodic = tagged.length >= 20 ? tagged : pitched;
+  const voiceLabel = tagged.length >= 20 ? '旋律声部' : '全谱';
+  const H = pitchWeights(melodic);
   const modeHit = bestModeCoverage(H.w, H.total, g.modes);
-  add(`调式覆盖率 >= ${(g.minModeCoverage * 100).toFixed(0)}%`,
+  add(`调式覆盖率 >= ${(g.minModeCoverage * 100).toFixed(0)}%（${voiceLabel}）`,
     modeHit.coverage >= g.minModeCoverage,
     `${(modeHit.coverage * 100).toFixed(1)}%（${modeHit.mode} @${NOTE_NAMES[modeHit.root]}）`,
     modeHit.coverage >= g.minModeCoverage ? null
       : `实际材料只有 ${(modeHit.coverage * 100).toFixed(1)}% 落在${g.name}允许的调式里，其余是调外音——这就是"夹生"`);
 
-  /* 4. 偏音占比（国风专项） */
+  /* 4. 偏音占比（国风专项）
+        偏音必须按**宫音**算，不是按主音算。D 羽调式的宫音是 F，
+        所以 B♭ 是清角、E 是变宫；若按主音算会把 G、C 误判成偏音。 */
   if (g.maxPianyinRatio != null) {
-    const deg = new Array(12).fill(0);
-    for (let pc = 0; pc < 12; pc++) deg[(pc - tonic + 12) % 12] = H.w[pc];
-    const degTotal = deg.reduce((a, b) => a + b, 0) || 1;
-    const PIANYIN = [5, 6, 10, 11];
-    const inPenta = new Set(g.modes.filter((m) => m.startsWith('pentatonic')).flatMap((m) => MODES[m]));
-    const pia = PIANYIN.filter((d) => !inPenta.has(d)).reduce((a, d) => a + deg[d], 0) / degTotal;
-    add(`偏音占比 <= ${(g.maxPianyinRatio * 100).toFixed(0)}%`,
-      pia <= g.maxPianyinRatio,
-      `${(pia * 100).toFixed(1)}%`,
-      pia <= g.maxPianyinRatio ? null : '偏音（清角/变徵/闰/变宫）是装饰音，占比过高就失去五声味');
+    const pentaMode = modeHit.mode && modeHit.mode.startsWith('pentatonic') ? modeHit.mode : null;
+    if (!pentaMode) {
+      add(`偏音占比 <= ${(g.maxPianyinRatio * 100).toFixed(0)}%`, false, '无法判定',
+        `最佳拟合调式 ${modeHit.mode} 不是五声调式，谈不上偏音——先让旋律落进五声`);
+    } else {
+      const pcs = pianyinOf(pentaMode).map((d) => (d + modeHit.root) % 12);
+      let pw = 0;
+      for (const pc of pcs) pw += H.w[pc];
+      const ratio = pw / H.total;
+      const names = pcs.map((pc) => NOTE_NAMES[pc]).join('/');
+      // 全谱（含和声）的偏音占比也报出来，避免"只测旋律"看起来像在藏数据
+      const Ha = pitchWeights(pitched);
+      let pwAll = 0;
+      for (const pc of pcs) pwAll += Ha.w[pc];
+      const ratioAll = pwAll / Ha.total;
+      add(`偏音占比 <= ${(g.maxPianyinRatio * 100).toFixed(0)}%（${voiceLabel}）`,
+        ratio <= g.maxPianyinRatio,
+        `${(ratio * 100).toFixed(1)}%（偏音 ${names}；全谱含和声 ${(ratioAll * 100).toFixed(1)}%）`,
+        ratio <= g.maxPianyinRatio ? null : '偏音（清角/变徵/闰/变宫）是装饰音，占比过高就失去五声味');
+    }
   }
 
   /* 5. 增二度风险：b6 与自然 7 同时大量出现 */
@@ -121,32 +139,42 @@ export function auditGenre(score, genreId) {
     const b6 = deg[8] / degTotal;
     const nat7 = deg[11] / degTotal;
     const risky = b6 > 0.015 && nat7 > 0.015;
-    add('无增二度风险（b6 与自然 7 不同时出现）', !risky,
+    add(`无增二度风险（b6 与自然 7 不同时出现，${voiceLabel}）`, !risky,
       `b6 ${(b6 * 100).toFixed(1)}% / ♮7 ${(nat7 * 100).toFixed(1)}%`,
       risky ? 'b6 与自然 7 同时超过 1.5%，会形成增二度（和声小调色彩），国风禁用' : null);
   }
 
-  /* 6. 旋律密度（软性指标：引擎没有给音符打"旋律/伴奏"标签，
-        只能按音高挑最可能的旋律声部，所以只报警不计入失败） */
+  /* 6. 旋律密度（软性指标：若编曲器打了 role:'melody' 标签就用它，
+        否则按音高猜最可能的旋律声部，所以只报警不计入失败） */
   const COLOR_HINT = /glock|harp|vibes|xyl|marimba|crotales|gong|impact|timp|perc|tri|tubbell|cym/i;
-  const melCand = [...new Set(pitched.filter((n) => !isBass(n.inst) && !COLOR_HINT.test(n.inst)).map((n) => n.inst))]
-    .map((inst) => {
-      const arr = pitched.filter((n) => n.inst === inst);
-      return { inst, arr, mean: arr.reduce((a, n) => a + n.midi, 0) / arr.length };
-    })
-    .filter((x) => x.arr.length >= 15)
-    .sort((a, b) => b.mean - a.mean);
   let densityVal = null;
   let densityInst = null;
-  if (melCand.length) {
-    const { inst, arr } = melCand[0];
+  if (tagged.length >= 20) {
+    const arr = tagged;
     const beat = 60 / bpm;
     const span = (Math.max(...arr.map((n) => n.start + n.dur)) - Math.min(...arr.map((n) => n.start))) / beat;
     densityVal = span > 0 ? arr.length / span : 0;
-    densityInst = inst;
+    densityInst = [...new Set(arr.map((n) => n.inst))].join('+') + '(标注)';
+  } else {
+    const melCand = [...new Set(pitched.filter((n) => !isBass(n.inst) && !COLOR_HINT.test(n.inst)).map((n) => n.inst))]
+      .map((inst) => {
+        const arr = pitched.filter((n) => n.inst === inst);
+        return { inst, arr, mean: arr.reduce((a, n) => a + n.midi, 0) / arr.length };
+      })
+      .filter((x) => x.arr.length >= 15)
+      .sort((a, b) => b.mean - a.mean);
+    if (melCand.length) {
+      const { inst, arr } = melCand[0];
+      const beat = 60 / bpm;
+      const span = (Math.max(...arr.map((n) => n.start + n.dur)) - Math.min(...arr.map((n) => n.start))) / beat;
+      densityVal = span > 0 ? arr.length / span : 0;
+      densityInst = inst;
+    }
+  }
+  if (densityVal != null) {
     const ok = densityVal >= g.melodyDensity[0] && densityVal <= g.melodyDensity[1];
     add(`旋律密度 ∈ [${g.melodyDensity[0]}, ${g.melodyDensity[1]}] 音/拍（软指标）`,
-      ok, `${densityVal.toFixed(2)}（${inst}）`,
+      ok, `${densityVal.toFixed(2)}（${densityInst}）`,
       ok ? null : densityVal < g.melodyDensity[0]
         ? `旋律太稀，撑不住${g.name}。若判错了声部，用 --melody 指定`
         : `旋律太密，像念经，留不出呼吸。若判错了声部，用 --melody 指定`,

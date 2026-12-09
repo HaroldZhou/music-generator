@@ -522,6 +522,13 @@ export const MIX = {
       compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
     },
   },
+  rock: {
+    reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85 },
+    master: {
+      drive: 0.2, ceiling: 0.94, width: 1.2, targetLufs: -12.5, minPeak: 0.78,
+      compress: { threshold: -24, ratio: 5.0, kneeDb: 6, attack: 0.0008, release: 0.09 },
+    },
+  },
   orch: {
     reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0 },
     master: {
