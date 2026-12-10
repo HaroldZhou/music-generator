@@ -142,9 +142,14 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   // dur<=0 表示"让采样自然衰减"（鼓/镲的 one-shot 行为）：
   // 镲片 1.5s 的尾音不该被 0.3s 的音符时值砍掉。
   const natural = !(note.dur > 0);
-  const durSamp = natural
+  let durSamp = natural
     ? Math.ceil(srcLen / Math.max(step, 1e-6))
     : Math.max(1, Math.round(note.dur * sr));
+  // note.maxLen：one-shot 的"有效长度"上限。
+  // VCSL 的底鼓采样有 3 秒长，但 92% 的能量集中在前 0.1 秒，剩下 2.9 秒是房间底噪；
+  // 每一下都播完，密集段落里六七个尾巴叠在一起，低频就糊成一片。
+  // 真鼓采样器也是这么做的：只留有效衰减，超出的部分截掉。
+  if (natural && note.maxLen > 0) durSamp = Math.min(durSamp, Math.round(note.maxLen * sr));
   const endSamp = Math.min(total, startSamp + durSamp + (natural ? 0 : relSamp));
   if (startSamp >= total) return;
 
@@ -157,7 +162,10 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
 
   const vel = note.vel != null ? note.vel : 0.7;
   const vcurve = def.velCurve || 1;
-  const amp = def.gain * (zone.gain || 1) * gain * Math.pow(vel, vcurve) * gainScale;
+  // note.gain 是编曲层的"推子"：同一件乐器在不同曲风/段落里需要不同电平，
+  // 但乐器注册表里的 gain 是跨曲风共用的基准，不该为了一首曲子去改。
+  const fader = note.gain != null ? note.gain : 1;
+  const amp = def.gain * (zone.gain || 1) * gain * Math.pow(vel, vcurve) * gainScale * fader;
 
   // 长音电平补偿：抵消采样本身的衰减，避免每个长音都"瘪下去"
   const compMax = def.sustainComp || 0;
@@ -190,6 +198,9 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   const n = endSamp - startSamp;
   const relStart = natural ? n : durSamp;   // 松键点（相对本音）；natural 时不释放
   const tailFade = Math.max(64, Math.round(sr * 0.006));
+  // maxLen 截断点上的淡出：截断处电平可能还有 −20dB，硬切会"咔"一下
+  const fullNatural = Math.ceil(srcLen / Math.max(step, 1e-6));
+  const cutFade = (natural && durSamp < fullNatural) ? Math.max(64, Math.round(sr * 0.015)) : 0;
 
   // 编曲层低切（note.hp）：给钢琴/电吉他这类"跟贝斯抢低端"的声部让出低频，
   // 低频让给贝斯和底鼓 sub，整体才不糊。默认不开，只有编曲器显式要求时才滤。
@@ -264,6 +275,8 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
       if (left <= 0) break;
       if (left < tailFade) env *= left / tailFade;
     }
+    // maxLen 截断处的淡出
+    if (cutFade && n - k < cutFade) env *= (n - k) / cutFade;
 
     const o = startSamp + k;
     if (o >= total) break;
@@ -306,9 +319,15 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   if (startSamp >= total) return;
 
   const vel = note.vel != null ? note.vel : 0.7;
-  const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale;
+  const fader = note.gain != null ? note.gain : 1;
+  const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale * fader;
   const [gl, gr] = panGains(note.pan != null ? note.pan : (def.pan || 0));
   const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
+
+  // 逐音符高通：合成垫和钢琴一样会跟贝斯抢低频，编曲层需要能把它切掉
+  const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
+  let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
+  let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
 
   const oscs = p.osc || ['sawtooth'];
   const detunes = p.detune || oscs.map(() => 0);
@@ -370,6 +389,12 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
     lpR += a * (sR - lpR);
 
     let yL = lpL, yR = lpR;
+    if (hpf) {
+      const hl = hpf.b0 * yL + hpf.b1 * hx1L + hpf.b2 * hx2L - hpf.a1 * hy1L - hpf.a2 * hy2L;
+      hx2L = hx1L; hx1L = yL; hy2L = hy1L; hy1L = hl; yL = hl;
+      const hr = hpf.b0 * yR + hpf.b1 * hx1R + hpf.b2 * hx2R - hpf.a1 * hy1R - hpf.a2 * hy2R;
+      hx2R = hx1R; hx1R = yR; hy2R = hy1R; hy1R = hr; yR = hr;
+    }
     if (p.drive) {
       const d = 1 + p.drive * 6;
       yL = Math.tanh(yL * d) / Math.tanh(d);
@@ -538,7 +563,8 @@ export function renderNote(ctx, note) {
   if (def.kind === 'drumkit') {
     const piece = def.pieces[note.piece || 'kick'];
     if (!piece) return;
-    const hit = lib.pickHit(piece.bank, note.vel != null ? note.vel : 0.85, piece.variant || null);
+    const hit = lib.pickHit(piece.bank, note.vel != null ? note.vel : 0.85,
+      piece.variant || null, def.calib === true);
     if (!hit) return;
     const sub = {
       ...def,
@@ -548,9 +574,14 @@ export function renderNote(ctx, note) {
       release: 0.06,
       velCurve: def.velCurve,
     };
-    const panned = { ...note, pan: piece.pan, dur: 0, cents: (piece.tune || 0) * 100 };
+    const panned = {
+      ...note, pan: piece.pan, dur: 0, cents: (piece.tune || 0) * 100,
+      maxLen: piece.maxLen || 0,
+    };
     renderSample(ctx.out, ctx.send, sr, total, hit, panned, sub, { gain: 1 }, 1);
-    if (piece.sub && note.sub !== false) renderSubHit(ctx.out, sr, total, note.start, piece.sub, 1);
+    if (piece.sub && note.sub !== false) {
+      renderSubHit(ctx.out, sr, total, note.start, piece.sub, note.gain != null ? note.gain : 1);
+    }
     return;
   }
 

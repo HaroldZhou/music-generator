@@ -379,19 +379,36 @@ const SYNTH = {
 const DRUMS = {
   drums: {
     group: 'pop', label: '套鼓', labelEn: 'Drum Kit', kind: 'drumkit',
+    // calib：VCSL 套鼓各力度层的录音电平差到 20dB 以上（军鼓 v3 层峰值 0.033、
+    // v5 层 0.489），不校准的话"中等力度"抽到哪一层全看运气，整套鼓听着只剩底鼓。
+    // 开启后每层拉平到同峰值，力度交给 velCurve。
+    calib: true,
     range: [0, 127], gain: 0.9, pan: 0, send: 0.1, release: 0.05, velCurve: 1.1,
     pieces: {
-      kick:   { bank: 'kick',   gain: 0.82, pan: 0,     send: 0.03, tune: 0,
-                // 采样本体只到 63Hz，20–63Hz 靠这层正弦补（参照曲该带占 37%）
-                sub: { freq: 55, gain: 0.36, drop: 9, decay: 0.075, atk: 0.004 } },
-      snare:  { bank: 'snare',  gain: 0.78, pan: 0.06,  send: 0.12, tune: 0 },
-      hat:    { bank: 'hihat',  gain: 0.52, pan: 0.26,  send: 0.08, tune: 0, variant: 'closed' },
-      tomLow: { bank: 'tom',    gain: 0.62, pan: -0.22, send: 0.14, tune: -5 },
-      tomMid: { bank: 'tom',    gain: 0.60, pan: 0.02,  send: 0.14, tune: 0 },
-      tomHigh:{ bank: 'tom',    gain: 0.58, pan: 0.22,  send: 0.14, tune: 4 },
-      crash:  { bank: 'cymbal', gain: 0.46, pan: -0.3,  send: 0.22, tune: 0 },
-      ride:   { bank: 'cymbal', gain: 0.40, pan: 0.3,   send: 0.18, tune: 7, variant: 'bell' },
-      perc:   { bank: 'tamb',   gain: 0.32, pan: 0.26,  send: 0.16, tune: 0 },
+      // maxLen：one-shot 有效长度。底鼓采样 3 秒，但 92% 能量在前 0.1 秒，
+      // 每一下都播完 3 秒会在密集段落里把低频叠糊。
+      kick:   { bank: 'kick',   gain: 0.82, pan: 0,     send: 0.03, tune: 0, maxLen: 0.35,
+                // 采样本体只到 63Hz，20–63Hz 靠这层正弦补。
+                // 44Hz 是量出来的：参照曲（Emotions Run High）18–70Hz 的加权中心 49.9Hz、
+                // 峰值 43.1Hz，我们原来锁在 55Hz，低频整个偏高一个档，
+                // 结果能量全堆在 63–125Hz，20–63Hz 只有 9%（参照 37%）。
+                sub: { freq: 44, gain: 0.62, drop: 12, decay: 0.055, atk: 0.004 } },
+      // HitSN = 带响弦的军鼓（2–8kHz 有 12% 能量）；HitNS = 无响弦的敲边（99.6% 在 1kHz 以下）。
+      // 不指定就会随机抽到敲边，军鼓听起来像木箱，整个中高频发空。
+      snare:  { bank: 'snare',  gain: 1.05, pan: 0.06,  send: 0.12, tune: 0, variant: 'HitSN', maxLen: 0.30 },
+      // 踩镲是 8k 以上唯一的来源（air 40%，贡献指数 88%），电平不够整首就没有空气感
+      hat:    { bank: 'hihat',  gain: 0.72, pan: 0.26,  send: 0.08, tune: 0, variant: 'closed', maxLen: 0.22 },
+      // 开镲：编曲层一直在写 openhat，但套鼓里原来没有这一件，12 个音符全部静音。
+      openhat:{ bank: 'hihat',  gain: 0.55, pan: 0.20,  send: 0.14, tune: 0, variant: 'open', maxLen: 0.90 },
+      // 采样库只有 TomH 一种通鼓，三个鼓位靠变调区分。原来 tomHigh 调 +4 半音，
+      // 等于把唯一真实录音又往上推 —— 现在让 tomHigh 用原音高，中/低鼓往下变调。
+      tomLow: { bank: 'tom',    gain: 0.95, pan: -0.22, send: 0.14, tune: -10, maxLen: 0.55 },
+      tomMid: { bank: 'tom',    gain: 0.92, pan: 0.02,  send: 0.14, tune: -5, maxLen: 0.55 },
+      tomHigh:{ bank: 'tom',    gain: 0.90, pan: 0.22,  send: 0.14, tune: 0, maxLen: 0.55 },
+      // 'plain' = 只要 f/fff/mp/pp 这四次单次击打，不要 bell/stick 奏法
+      crash:  { bank: 'cymbal', gain: 0.90, pan: -0.3,  send: 0.22, tune: 0, variant: 'plain' },
+      ride:   { bank: 'cymbal', gain: 0.72, pan: 0.3,   send: 0.18, tune: 7, variant: 'bell' },
+      perc:   { bank: 'tamb',   gain: 0.60, pan: 0.26,  send: 0.16, tune: 0, maxLen: 0.8 },
     },
     note: 'VCSL Kick/Snare/Tom/HiHat/Cymbal + Tambourine',
   },
@@ -529,10 +546,10 @@ export const MIX = {
   rock: {
     reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85 },
     master: {
-      // 参照曲实测 RMS −17.9 / Crest 16.2；原来 −12.5 加 5:1 压缩，Crest 只剩 12.9，
-      // 副歌与主歌一样响、鼓的瞬态被压平 —— 这是"听着糊、不冲"的直接原因。
-      // 峰值锁在 0.94（−0.54dBFS）时，Crest 只由 RMS 决定：要 15dB 就必须 ≤ −15.5。
-      drive: 0.2, ceiling: 0.94, width: 1.0, targetLufs: -15.5,
+      // 参照曲实测 RMS −17.9 / Crest 16.2。峰值锁在 0.94（−0.54dBFS）后
+      // Crest 就等于 −0.54 − RMS，要 16dB 就必须把 RMS 放到 −16.5。
+      // 原来 −15.5 换来的是"更响但更平"，鼓的瞬态被压没了 —— 摇滚最忌讳这个。
+      drive: 0.14, ceiling: 0.94, width: 1.0, targetLufs: -16.5,
       compress: { threshold: -14, ratio: 1.7, kneeDb: 8, attack: 0.006, release: 0.16 },
     },
   },

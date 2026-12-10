@@ -134,7 +134,11 @@ export function composeJrock(opt = {}) {
         breath: big ? 0.3 : 0.55,
         r, phraseIndex: phraseNo, isChorus: big,
       });
-      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 110 });
+      for (const n of line) {
+        // 钢琴在 J-Rock 里是"色彩"不是"主体"：分轨实测它比失真吉他响 1.5dB，
+        // 而 500Hz 一带的能量有 76% 来自钢琴 —— 这正是整首"糊"的来源。
+        add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 0.88 });
+      }
       phraseNo++;
     }
   }
@@ -171,7 +175,9 @@ export function composeJrock(opt = {}) {
       const bassLine = [bassRoot, bassRoot, fifth, oct, third, fifth, bassRoot, appr];
       for (let k = 0; k < 8; k++) {
         const acc = k === 0 ? 1.0 : k === 4 ? 0.92 : k === 7 ? 0.8 : 0.86;
-        add('ebass', bassLine[k], t0 + k * beat * 0.5, beat * 0.44, (hook ? 0.8 : 0.7) * acc, 0, { art: 'long' });
+        // 分轨实测 125–250Hz 只有 6.3%（参照 15.3%），贝斯中段是这一段的主要来源
+        add('ebass', bassLine[k], t0 + k * beat * 0.5, beat * 0.44, (hook ? 0.8 : 0.7) * acc, 0,
+          { art: 'long', gain: 1.75 });
       }
     }
 
@@ -186,25 +192,33 @@ export function composeJrock(opt = {}) {
       const dur = soloIntro ? bar * 0.42 : open ? beat * (isDown ? 0.62 : 0.42) : beat * 0.16;
       // 过载之后谐波变多，同一力度下中频更顶；整体降一档让钢琴旋律还在前面
       const vel = (soloIntro ? 0.44 : open ? 0.50 : 0.38) * (isDown ? 1.0 : 0.88);
-      // 主歌闷音（前级轻过载），副歌放开（过载拉满）—— 这是 J-Rock 的"开闸"手法
-      const drive = open ? 0.22 : 0.10;
-      for (const m of power) add('egtr', m, t0 + bt * beat, dur, vel, -0.34, { art: 'long', hp: 90, drive, cab: 5500 });
+      // 主歌闷音（前级轻过载），副歌放开（过载拉满）—— 这是 J-Rock 的"开闸"手法。
+      // 过载量同时决定 1–4kHz 的谐波密度：分轨实测 1kHz 带只有 2.2%（参照 3.6%），
+      // 就是谐波不够，吉他在混音里"没有临场感"。
+      const drive = open ? 0.26 : 0.11;
+      for (const m of power) {
+        add('egtr', m, t0 + bt * beat, dur, vel, -0.34,
+          { art: 'long', hp: 200, drive, cab: 6000, gain: 1.45 });
+      }
     }
 
     /* 律动层：套鼓 */
     if (!soloIntro) {
+      // 力度值要按"鼓手实际打多重"给，不能按"混音里想听多响"给。
+      // 原来军鼓 0.58、踩镲 0.26，实测每击峰值比底鼓低 6.6dB / 15.6dB ——
+      // 那不是鼓手在打摇滚，是有人在轻轻敲。混音平衡交给 pieces.gain。
       for (const bt of kickOn) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.86 : 0.72, 0, { piece: 'kick' });
-      add('drums', 38, t0 + beat, 0.1, hook ? 0.7 : 0.58, 0.04, { piece: 'snare' });
-      if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.72 : 0.6, 0.04, { piece: 'snare' });
-      else add('drums', 38, t0 + 2 * beat, 0.1, 0.66, 0.04, { piece: 'snare' });
+      add('drums', 38, t0 + beat, 0.1, hook ? 0.82 : 0.70, 0.04, { piece: 'snare' });
+      if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.84 : 0.72, 0.04, { piece: 'snare' });
+      else add('drums', 38, t0 + 2 * beat, 0.1, 0.76, 0.04, { piece: 'snare' });
 
       const hatStep = hook ? 0.25 : 0.5;
       const hatN = Math.round(4 / hatStep);
       for (let k = 0; k < hatN; k++) {
         const onBeat = Math.abs((k * hatStep) % 1) < 1e-6;
-        add('drums', 42, t0 + k * hatStep * beat, 0.05, onBeat ? 0.36 : 0.26, 0.26, { piece: 'hat' });
+        add('drums', 42, t0 + k * hatStep * beat, 0.05, onBeat ? 0.46 : 0.36, 0.26, { piece: 'hat' });
       }
-      if (hook && b % 2 === 1) add('drums', 46, t0 + 3.5 * beat, 0.12, 0.26, 0.3, { piece: 'openhat' });
+      if (hook && b % 2 === 1) add('drums', 46, t0 + 3.5 * beat, 0.12, 0.38, 0.3, { piece: 'openhat' });
       if (hook && b === 0) add('drums', 49, t0, 0.5, 0.44, -0.3, { piece: 'crash' });
       if (role === 'bridge' && b === 0) add('drums', 49, t0, 0.6, 0.38, -0.3, { piece: 'crash' });
     }
@@ -236,7 +250,8 @@ export function composeJrock(opt = {}) {
     /* 铺底层：只在副歌，长音托住高频 */
     if (hook) {
       const pad = chordNotes(c.root + 12, c.q);
-      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.16, 0.5, { art: 'long' });
+      // 分轨实测 pad 有 53% 能量落在 500Hz，和钢琴抢同一块地方 —— 这是"糊"的另一半来源
+      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.16, 0.5, { art: 'long', gain: 0.65, hp: 260 });
     }
 
     /* 点缀：钟琴只在前奏末小节与尾奏首小节 */

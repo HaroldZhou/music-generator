@@ -16,6 +16,8 @@ import { applyPhrasing } from '../composer/phrasing.mjs';
  */
 export function renderScore(score, opts) {
   const sr = score.sampleRate || 44100;
+  // raw：跳过混响与母带，直接拿分轨总线。用于分轨诊断与外部 DAW 交接。
+  const raw = !!opts.raw;
   const total = Math.ceil(score.duration * sr);
   const mixCfg = MIX[score.mix || 'pop'];
 
@@ -40,6 +42,13 @@ export function renderScore(score, opts) {
     if (opts.onProgress && done % 200 === 0) {
       opts.onProgress(done / notes.length);
     }
+  }
+
+  if (raw) {
+    return {
+      sampleRate: sr, channels: out, length: total,
+      stats: { notes: notes.length, instruments: [...new Set(notes.map(n => n.inst))] },
+    };
   }
 
   // 混响：湿声按 mix 比例回灌

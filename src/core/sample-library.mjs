@@ -1,10 +1,11 @@
 /**
  * 采样库：把 manifest 变成可发声的数据。
  *
- * 三件事：
+ * 四件事：
  *  1. 就近根音 —— 每个音高用离它最近的录制根音，只做 ±1.5 半音内的变调；
  *  2. 力度层   —— 按 velocity 选最接近的录制层，并把差值折算成增益，避免"轻弹和重弹一样响"；
- *  3. RR 轮播  —— 同根音同力度有多次录制时轮流用，重复音不再一模一样。
+ *  3. RR 轮播  —— 同根音同力度有多次录制时轮流用，重复音不再一模一样；
+ *  4. 电平校准 —— 把同一 bank 各力度层的**录音电平**拉平（见 calibrate 说明）。
  *
  * 采样按需加载并缓存（首次访问才解码），3000+ 文件不会一次性吃满内存。
  */
@@ -14,6 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { decodeWav } from './wav.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * 打击乐的统一参考峰值。
+ * 取 0.70 而不是 1.0：留 3dB 余量给"力度到顶 + RR 之间峰值波动"，
+ * 避免限制器还没介入就先削掉鼓的瞬态。
+ */
+const PERC_REF_PEAK = 0.70;
 
 /** @typedef {{ f:string, midi:number|null, vel:number, rr:number }} SampleEntry */
 
@@ -31,6 +39,7 @@ export class SampleLibrary {
     this.cache = new Map();       // file path -> AudioData
     this.index = new Map();       // bank -> { byMidi: Map, fixed: SampleEntry[] }
     this.rrCursor = new Map();
+    this._refCache = new Map();   // bank|variant -> 参考峰值
     this.missing = new Set();
     for (const [id, bank] of Object.entries(this.banks)) this._index(id, bank);
   }
@@ -81,14 +90,82 @@ export class SampleLibrary {
     return midis[lo];
   }
 
+  /** 采样峰值（缓存在 AudioData 上，只算一次） */
+  peakOf(data) {
+    if (data._peak != null) return data._peak;
+    const a = data.channels[0], b = data.channels[1] || a;
+    let p = 0;
+    for (let i = 0; i < data.length; i++) {
+      const x = Math.abs(a[i]);
+      const y = Math.abs(b[i]);
+      if (x > p) p = x;
+      if (y > p) p = y;
+    }
+    data._peak = p;
+    return p;
+  }
+
+  /**
+   * 变体筛选。
+   * 'plain' 是保留字：只要 manifest 里没有 var 的那批（镲片的 f/fff/mp/pp 单次击打，
+   * 与 bell/stick 等特殊奏法区分开）。不指定变体则不过滤。
+   */
+  _cands(cands, variant) {
+    if (!variant) return cands;
+    if (variant === 'plain') {
+      const plain = cands.filter(c => !c.var && !/_(bell|stick|roll|loose|open|swell)/i.test(c.f || ''));
+      return plain.length ? plain : cands;
+    }
+    // 先按 manifest 里的 var 字段精确匹配；没有 var 的 bank（VCSL 鼓组）退化为
+    // 按文件名子串匹配 —— 军鼓的 HitSN / HitNS 是同一次录音的两种奏法，
+    // manifest 里没记 articulation，只能从文件名认。
+    const byVar = cands.filter(c => c.var === variant);
+    const byName = byVar.length ? [] : cands.filter(c => c.f && c.f.includes(variant));
+    const filtered = byVar.length ? byVar : byName;
+    return filtered.length ? filtered : cands;
+  }
+
+  /**
+   * 该 bank（按变体过滤后）最响的一层的峰值，作为电平校准的参考电平。
+   *
+   * 为什么需要：采样库的多层录音**并不是等电平的**。VCSL 套鼓实测
+   * 军鼓 HitSN 的 v3 层峰值 0.033、v5 层 0.489 —— 标称力度只差 0.23，
+   * 录音电平差 23dB。结果就是同一个"中等力度"的军鼓，抽到哪一层全看运气，
+   * 混音里军鼓比底鼓轻 30dB，整套鼓听着只剩底鼓。
+   * 校准的做法是：把每一层都拉到同一峰值，力度差交给渲染端的 pow(vel, curve)，
+   * 这样"力度"重新变成一条连续、单调、可预期的曲线。
+   */
+  bankRefPeak(bankId, variant) {
+    const key = bankId + '|' + (variant || '');
+    if (this._refCache == null) this._refCache = new Map();
+    if (this._refCache.has(key)) return this._refCache.get(key);
+    const bank = this.banks[bankId];
+    const ix = this.index.get(bankId);
+    let ref = 0;
+    if (bank && ix) {
+      const base = ix.midis.length ? [] : ix.fixed;
+      const pool = ix.midis.length ? ix.midis.flatMap(m => ix.byMidi.get(m)) : base;
+      for (const c of this._cands(pool, variant)) {
+        const d = this.load(bank.dir, c.f);
+        if (!d) continue;
+        const p = this.peakOf(d);
+        if (p > ref) ref = p;
+      }
+    }
+    this._refCache.set(key, ref);
+    return ref;
+  }
+
   /**
    * 按音高+力度取一个采样。
    * @param {string} bankId
    * @param {number} midi 目标音高
    * @param {number} vel 0..1
-   * @returns {{ data:any, ratio:number, gain:number, root:number }|null}
+   * @param {string|null} variant 变体（'plain' = 只要无 var 的那批）
+   * @param {boolean} calibrate 是否把该层的录音电平拉平到 bank 内最响一层
+   * @returns {{ data:any, ratio:number, gain:number, root:number, calib:boolean }|null}
    */
-  pick(bankId, midi, vel = 0.7, variant = null) {
+  pick(bankId, midi, vel = 0.7, variant = null, calibrate = false) {
     const bank = this.banks[bankId];
     const ix = this.index.get(bankId);
     if (!bank || !ix) return null;
@@ -101,10 +178,7 @@ export class SampleLibrary {
       cands = ix.fixed;
       root = midi;
     }
-    if (variant) {
-      const filtered = cands.filter(c => c.var === variant);
-      if (filtered.length) cands = filtered;
-    }
+    cands = this._cands(cands, variant);
     if (!cands || !cands.length) return null;
 
     // 力度层：找 vel 最接近的层；层内按 rr 轮播
@@ -122,6 +196,19 @@ export class SampleLibrary {
 
     const data = this.load(bank.dir, chosen.f);
     if (!data) return null;
+
+    if (calibrate) {
+      // 校准模式：本层峰值拉平到统一的参考峰值，力度完全交给渲染端的
+      // pow(vel, velCurve)。这样"力度 → 响度"是单调连续的，不再由抽到哪一层决定。
+      //
+      // 用**统一目标**而不是各 bank 自己的最大值，是因为跨 bank 的录音电平同样不齐：
+      // 踩镲 ff 层峰值 0.307、军鼓 0.711，同样的力度差 7dB。只有拉到同一参考，
+      // pieces 里的 gain 才是真正的"音乐平衡"，而不是在补偿录音师的推子位置。
+      const lp = this.peakOf(data);
+      const g = lp > 1e-9 ? Math.max(0.05, Math.min(32, PERC_REF_PEAK / lp)) : 1;
+      return { data, ratio: Math.pow(2, (midi - root) / 12), gain: g, root, calib: true };
+    }
+
     // 力度差折算增益：相差一层时约 ±3dB，保证轻弹真的更轻
     const velGain = Math.pow(2, (vel - chosen.vel) * 0.9);
     return {
@@ -129,12 +216,13 @@ export class SampleLibrary {
       ratio: Math.pow(2, (midi - root) / 12),
       gain: Math.max(0.25, Math.min(1.6, velGain)),
       root,
+      calib: false,
     };
   }
 
   /** 打击乐：无音高，按力度层 + RR 轮播 */
-  pickHit(bankId, vel = 0.8, variant = null) {
-    return this.pick(bankId, 0, vel, variant);
+  pickHit(bankId, vel = 0.8, variant = null, calibrate = false) {
+    return this.pick(bankId, 0, vel, variant, calibrate);
   }
 
   /** 统计信息，用于验收报告 */
