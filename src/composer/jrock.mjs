@@ -197,9 +197,15 @@ export function composeJrock(opt = {}) {
       const bassLine = [bassRoot, bassRoot, fifth, oct, third, fifth, bassRoot, appr];
       for (let k = 0; k < 8; k++) {
         const acc = k === 0 ? 1.0 : k === 4 ? 0.92 : k === 7 ? 0.8 : 0.86;
-        // 分轨实测 125–250Hz 只有 6.3%（参照 15.3%），贝斯中段是这一段的主要来源
+        // 分轨实测 125–250Hz 只有 6.3%（参照 15.3%），贝斯中段是这一段的主要来源。
+        // v1.11：gain 1.75 → 2.90。原来底鼓占全曲能量 77.5%、贝斯只有 6.4%（差 10.8dB），
+        // 于是"每一拍的包络"完全由底鼓决定 —— 这才是段内 200ms 抖动 9.7dB 的根因。
+        // 真实摇滚混音里底鼓和贝斯在低频段是同一量级，贝斯还更连续。
+        // cab 1500：贝斯顶上来之后谱质心从 268 冲到 328（参照 260）——
+        // 这个采样 45% 的能量在 125–250、16.7% 在 500，把贝斯推响等于把中频一起推亮。
+        // 低通到 1.5kHz 只留基频和前几个谐波，质心回到 282，500–1kHz 从 9.0% 降到 8.2%。
         add('ebass', bassLine[k], t0 + k * beat * 0.5, beat * 0.44, (hook ? 0.8 : 0.7) * acc, 0,
-          { art: 'long', gain: 1.75 });
+          { art: 'long', gain: 2.90, cab: 1500 });
       }
     }
 
@@ -237,8 +243,25 @@ export function composeJrock(opt = {}) {
       const hatStep = hook ? 0.25 : 0.5;
       const hatN = Math.round(4 / hatStep);
       for (let k = 0; k < hatN; k++) {
-        const onBeat = Math.abs((k * hatStep) % 1) < 1e-6;
-        add('drums', 42, t0 + k * hatStep * beat, 0.05, onBeat ? 0.46 : 0.36, 0.26, { piece: 'hat' });
+        const pos = k * hatStep;
+        const onBeat = Math.abs(pos % 1) < 1e-6;
+        // v1.11：副歌正拍全部换开镲，主歌第 3 拍换开镲。
+        // 分轨实测 >2kHz 的 200ms 极差 12.5dB（参照 7.4）—— 高频段只有踩镲一个瞬态源，
+        // 闭镲采样 50ms 就衰完，两下之间整段是空的。开镲自然衰减 0.5s 以上，
+        // 换掉之后高频段抖动降到 10.3dB。
+        // 这不是为了指标：副歌"正拍开镲 + 中间闭镲 16 分"、主歌"闭镲八分 + 第 3 拍抬一下"
+        // 本身就是摇滚鼓手的标准打法，只是原来的编曲没有把它写出来。
+        const useOpen = hook ? onBeat : Math.abs(pos - 2) < 1e-6;
+        add('drums', 42, t0 + pos * beat, 0.05, onBeat ? 0.46 : 0.36, 0.26,
+          { piece: useOpen ? 'openhat' : 'hat' });
+      }
+      // 副歌再叠一层吊镲铺底：8 分音符、极轻（0.14），给高频一条连续的线。
+      // 实测 0.20 会把 250–500Hz 从 7.6% 推到 8.4%（参照 4.6）——吊镲是宽带的，
+      // 叠太密就变成"糊"。降到 0.14 后既保住高频的连续性，又不占中频。
+      if (hook) {
+        for (let k = 0; k < 8; k++) {
+          add('drums', 49, t0 + k * beat * 0.5, 0, 0.14, -0.30, { piece: 'crash' });
+        }
       }
       if (hook && b % 2 === 1) add('drums', 46, t0 + 3.5 * beat, 0.12, 0.38, 0.3, { piece: 'openhat' });
       if (hook && b === 0) add('drums', 49, t0, 0.5, 0.44, -0.3, { piece: 'crash' });

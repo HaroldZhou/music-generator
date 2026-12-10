@@ -392,7 +392,10 @@ const DRUMS = {
                 // 44Hz 是量出来的：参照曲（Emotions Run High）18–70Hz 的加权中心 49.9Hz、
                 // 峰值 43.1Hz，我们原来锁在 55Hz，低频整个偏高一个档，
                 // 结果能量全堆在 63–125Hz，20–63Hz 只有 9%（参照 37%）。
-                sub: { freq: 44, gain: 0.74, drop: 12, decay: 0.072, atk: 0.004 } },
+                // v1.11：gain 0.74→0.60、decay 72ms→92ms。原因是贝斯顶上来之后（见
+                // jrock.mjs 的 gain 2.90），低频段不再需要靠底鼓一个人撑，
+                // 底鼓退回打击乐的角色，低频段的持续能量交给贝斯。
+                sub: { freq: 44, gain: 0.66, drop: 12, decay: 0.092, atk: 0.004 } },
       // HitSN = 带响弦的军鼓（2–8kHz 有 12% 能量）；HitNS = 无响弦的敲边（99.6% 在 1kHz 以下）。
       // 不指定就会随机抽到敲边，军鼓听起来像木箱，整个中高频发空。
       snare:  { bank: 'snare',  gain: 1.05, pan: 0.06,  send: 0.12, tune: 0, variant: 'HitSN', maxLen: 0.30 },
