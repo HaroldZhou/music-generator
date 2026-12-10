@@ -11,7 +11,7 @@
  *   --------|--------------------------|-----------|------------------
  *   低频    | ebass / bass             | 八度 2-3  | 整小节根音（长）
  *   和声    | piano                    | 八度 4-5  | 切分分解 / 柱式
- *   旋律    | afl（主歌）/ fl（副歌）  | 八度 5-6  | 乐句
+ *   旋律    | epiano（主歌）/ lead（副歌）| 八度 5-6 | 乐句
  *   节奏    | drums                    | —         | 8 分底鼓军鼓
  *   铺底    | strings（仅副歌）        | 八度 6    | 全音符长音
  *   色彩    | glock（副歌末小节）      | 八度 7    | 单点
@@ -83,7 +83,10 @@ export function composePop(opt = {}) {
         breath: isChorus ? 0.5 : 0.75,
         r, phraseIndex: phraseNo, isChorus,
       });
-      const inst = isChorus ? 'fl' : 'afl';
+      // 主歌 FM 电钢（暖、贴人声的位置），副歌换合成主音把亮度推上去。
+      // 原来用长笛：长笛是轻音乐/影视的标志性音色，放在欧美流行里会被
+      // 曲风校验判为"混入别的曲风的身份证乐器"，听感也偏新世纪。
+      const inst = isChorus ? 'lead' : 'epiano';
       const pan = isChorus ? 0.12 : -0.16;
       for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, pan, { art: 'long' });
       phraseNo++;

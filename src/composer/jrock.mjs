@@ -126,7 +126,7 @@ export function composeJrock(opt = {}) {
         breath: big ? 0.3 : 0.55,
         r, phraseIndex: phraseNo, isChorus: big,
       });
-      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody' });
+      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 110 });
       phraseNo++;
     }
   }
@@ -176,8 +176,11 @@ export function composeJrock(opt = {}) {
     for (const bt of gtrTimes) {
       const isDown = Math.abs(bt - Math.round(bt)) < 1e-6;
       const dur = soloIntro ? bar * 0.42 : open ? beat * (isDown ? 0.62 : 0.42) : beat * 0.16;
-      const vel = (soloIntro ? 0.5 : open ? 0.58 : 0.44) * (isDown ? 1.0 : 0.88);
-      for (const m of power) add('egtr', m, t0 + bt * beat, dur, vel, -0.34, { art: 'long' });
+      // 过载之后谐波变多，同一力度下中频更顶；整体降一档让钢琴旋律还在前面
+      const vel = (soloIntro ? 0.44 : open ? 0.50 : 0.38) * (isDown ? 1.0 : 0.88);
+      // 主歌闷音（前级轻过载），副歌放开（过载拉满）—— 这是 J-Rock 的"开闸"手法
+      const drive = open ? 0.22 : 0.10;
+      for (const m of power) add('egtr', m, t0 + bt * beat, dur, vel, -0.34, { art: 'long', hp: 90, drive, cab: 5500 });
     }
 
     /* 律动层：套鼓 */
@@ -202,13 +205,13 @@ export function composeJrock(opt = {}) {
     if (role === 'bridge') {
       const acc = chordNotes(c.root - 12, c.q);
       for (const bt of [0, 1.5, 2, 3.5]) {
-        for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.3, -0.5);
+        for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.3, -0.5, { hp: 95 });
       }
     }
 
     /* 弦乐：只在最后一遍副歌，长音把高频托起来（日系最后一段的标准做法） */
     if (role === 'chorus3') {
-      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.15, 0.42, { art: 'long' });
+      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.15, 0.42, { art: 'long', hp: 120 });
     }
 
     /* 段落末尾过门：桶鼓三连 */

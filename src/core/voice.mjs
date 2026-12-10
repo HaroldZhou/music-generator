@@ -95,6 +95,36 @@ function sampleDecayDbPerSec(data) {
   return data._decay;
 }
 
+/** RBJ 二阶高通（Butterworth Q），用于编曲层给单件乐器低切 */
+function hpCoeffs(fc, sr, q = 0.7071) {
+  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
+  const cw = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * q);
+  const a0 = 1 + alpha;
+  return {
+    b0: (1 + cw) * 0.5 / a0,
+    b1: -(1 + cw) / a0,
+    b2: (1 + cw) * 0.5 / a0,
+    a1: -2 * cw / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
+
+/** RBJ 二阶低通，用于音箱箱体模拟的高频滚降 */
+function lpCoeffs(fc, sr, q = 0.7071) {
+  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
+  const cw = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * q);
+  const a0 = 1 + alpha;
+  return {
+    b0: (1 - cw) * 0.5 / a0,
+    b1: (1 - cw) / a0,
+    b2: (1 - cw) * 0.5 / a0,
+    a1: -2 * cw / a0,
+    a2: (1 - alpha) / a0,
+  };
+}
+
 /**
  * 采样重采样进总线。
  * @param {Float32Array[]} out 目标立体声总线
@@ -160,6 +190,27 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   const n = endSamp - startSamp;
   const relStart = natural ? n : durSamp;   // 松键点（相对本音）；natural 时不释放
   const tailFade = Math.max(64, Math.round(sr * 0.006));
+
+  // 编曲层低切（note.hp）：给钢琴/电吉他这类"跟贝斯抢低端"的声部让出低频，
+  // 低频让给贝斯和底鼓 sub，整体才不糊。默认不开，只有编曲器显式要求时才滤。
+  const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
+  let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
+  let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
+
+  // 电吉他失真前级 + 箱体低通。
+  // 采样库里的电吉他是**干净 DI**（Karoryfer ShinyGuitar），没有音箱。
+  // 摇滚音色的本质是"前级过载产生大量互调谐波 + 箱体把 5k 以上砍掉"，
+  // 这两步不做，吉他在混音里就是一把拨弦，撑不起中频。
+  const driveAmt = note.drive || 0;
+  const driveD = 1 + driveAmt * 16;
+  const driveNorm = Math.tanh(driveD) || 1;
+  // tanh 把 ±0.5 的干净信号推到 ±0.9，电平凭空涨 5dB —— 必须按实测比例压回来，
+  // 否则吉他会把整个中频顶起来（实测谱质心从 268Hz 冲到 431Hz）。
+  const driveComp = driveAmt > 0 ? 0.55 : 1;
+  const cabLp = note.cab ? lpCoeffs(note.cab, sr) : null;
+  let cx1L = 0, cx2L = 0, cy1L = 0, cy2L = 0;
+  let cx1R = 0, cx2R = 0, cy1R = 0, cy2R = 0;
+
   for (let k = 0; k < n; k++) {
     const t = k / sr;
     const idx = Math.floor(pos);
@@ -171,6 +222,27 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
     const i3 = idx + 2 < srcLen ? idx + 2 : srcLen - 1;
     let l = hermite(chL[i0], chL[i1], chL[i2], chL[i3], f);
     let r = hermite(chR[i0], chR[i1], chR[i2], chR[i3], f);
+
+    if (hpf) {
+      const yl = hpf.b0 * l + hpf.b1 * hx1L + hpf.b2 * hx2L - hpf.a1 * hy1L - hpf.a2 * hy2L;
+      hx2L = hx1L; hx1L = l; hy2L = hy1L; hy1L = yl; l = yl;
+      const yr = hpf.b0 * r + hpf.b1 * hx1R + hpf.b2 * hx2R - hpf.a1 * hy1R - hpf.a2 * hy2R;
+      hx2R = hx1R; hx1R = r; hy2R = hy1R; hy1R = yr; r = yr;
+    }
+
+    if (driveAmt > 0) {
+      // 拨得轻就少过载：力度参与前级增益，弱奏不会被削成同一块音墙
+      const d = driveD * (0.45 + 0.75 * vel);
+      const nrm = Math.tanh(d) || 1;
+      l = (Math.tanh(l * d) / nrm) * driveComp;
+      r = (Math.tanh(r * d) / nrm) * driveComp;
+    }
+    if (cabLp) {
+      const yl = cabLp.b0 * l + cabLp.b1 * cx1L + cabLp.b2 * cx2L - cabLp.a1 * cy1L - cabLp.a2 * cy2L;
+      cx2L = cx1L; cx1L = l; cy2L = cy1L; cy1L = yl; l = yl;
+      const yr = cabLp.b0 * r + cabLp.b1 * cx1R + cabLp.b2 * cx2R - cabLp.a1 * cy1R - cabLp.a2 * cy2R;
+      cx2R = cx1R; cx1R = r; cy2R = cy1R; cy1R = yr; r = yr;
+    }
 
     // 包络：起音淡入 + 松键余弦释放
     let env = 1;
@@ -314,6 +386,45 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   }
 }
 
+/**
+ * 底鼓 sub 层：固定频率正弦 + 轻微下滑 + 指数衰减。
+ *
+ * 为什么底鼓要单独加一层：套鼓用的 VCSL Kick 能量 94.6% 集中在 63–125Hz，
+ * 20–63Hz 只有 2.4% —— 听感上"有响度没重量"。实测与商业参照曲对比，
+ * 低频/中频能量比差 14.7dB，就是这一块空掉了。
+ *
+ * 为什么是固定频率而不是跟音高走：底鼓没有音高语义，套鼓采样的 midi 号是假的。
+ * 55Hz（A1）在 D 大调里是属音、转调到 E 大调后是下属音，两个调都不会打架；
+ * 同时落在 20–63Hz 分析带内，补的正是缺的那一段。
+ *
+ * 为什么带音高下滑：纯正弦起音听感"软"，起音瞬间高 9 个半音再落回基频，
+ * 才有真实鼓皮被槌头压下去的那一下"顶"。
+ */
+function renderSubHit(out, sr, total, startSec, cfg, gainScale) {
+  const start = Math.round(startSec * sr);
+  if (start >= total) return;
+  const freq = cfg.freq || 55;
+  const drop = cfg.drop || 0;
+  const decay = Math.max(0.02, cfg.decay || 0.2);
+  const atk = Math.max(1, Math.round((cfg.atk || 0.004) * sr));
+  const len = Math.min(total - start, Math.round(decay * 3 * sr));
+  const amp = (cfg.gain != null ? cfg.gain : 0.4) * gainScale;
+  const fade = Math.max(32, Math.round(len * 0.18));   // 尾部淡出，避免 -26dB 处硬切
+  let phase = 0;
+  for (let k = 0; k < len; k++) {
+    const t = k / sr;
+    const f = freq * Math.pow(2, (drop / 12) * Math.exp(-t / 0.028));
+    phase += TWO_PI * f / sr;
+    let env = Math.exp(-t / decay);
+    if (k < atk) env *= k / atk;
+    const fromEnd = len - k;
+    if (fromEnd < fade) env *= fromEnd / fade;
+    const y = Math.sin(phase) * amp * env;
+    out[0][start + k] += y;
+    out[1][start + k] += y;
+  }
+}
+
 /** 低音 sub 叠加层：正弦跟音高，只补基频体感 */
 function renderSubLayer(out, sr, total, note, def, gainScale) {
   const cfg = def.layer;
@@ -439,6 +550,7 @@ export function renderNote(ctx, note) {
     };
     const panned = { ...note, pan: piece.pan, dur: 0, cents: (piece.tune || 0) * 100 };
     renderSample(ctx.out, ctx.send, sr, total, hit, panned, sub, { gain: 1 }, 1);
+    if (piece.sub && note.sub !== false) renderSubHit(ctx.out, sr, total, note.start, piece.sub, 1);
     return;
   }
 

@@ -152,7 +152,12 @@ export function master(buf, sr, cfg = {}) {
   }
   limitStereo(L, R, sr, ceiling, cfg.limiter || {});
 
-  // 5. 响度目标：按整段 RMS 归一到 targetLufs，并用峰值上限兜底
+  // 5. 响度目标：按整段 RMS 归一到 targetLufs。
+  //
+  // 原来这里用"可用余量 roomDb"卡增益，但峰值在限幅后正好贴在 ceiling 上，
+  // roomDb 恒为 0 —— targetLufs 永远走不到，配置项等于装饰。
+  // 正确做法是先把增益推上去，再让限幅器吸收多出来的峰（真实母带链就是这样），
+  // 但只允许最多推 3dB：推太多等于用限幅器当压缩器，Crest 会塌。
   let sum = 0, outPeak = 0;
   for (let i = 0; i < L.length; i++) {
     sum += L[i] * L[i] + R[i] * R[i];
@@ -165,19 +170,14 @@ export function master(buf, sr, cfg = {}) {
 
   if (cfg.targetLufs != null && rmsDb > -60) {
     let gainDb = cfg.targetLufs - rmsDb;
-    // 增益先按峰值上限约束，避免为了凑响度把限幅器顶爆
-    const roomDb = 20 * Math.log10(ceiling / Math.max(outPeak, 1e-6));
-    if (gainDb > roomDb) gainDb = Math.max(roomDb, -12);
-    // 峰值下限：素材动态不足时，宁可牺牲一点响度目标也不要把文件做得过轻
-    const minPeak = cfg.minPeak != null ? cfg.minPeak : 0.72;
-    const peakFloorDb = 20 * Math.log10(minPeak / Math.max(outPeak, 1e-6));
-    if (gainDb < peakFloorDb) gainDb = peakFloorDb;
-    loudGainDb = Math.max(-12, Math.min(12, gainDb));
-    if (Math.abs(loudGainDb) > 0.05) {
-      const g = Math.pow(10, loudGainDb / 20);
+    gainDb = Math.max(-12, Math.min(3, gainDb));
+    loudGainDb = gainDb;
+    if (Math.abs(gainDb) > 0.05) {
+      const g = Math.pow(10, gainDb / 20);
+      for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
+      limitStereo(L, R, sr, ceiling, cfg.limiter || {});
       sum = 0; outPeak = 0;
       for (let i = 0; i < L.length; i++) {
-        L[i] *= g; R[i] *= g;
         sum += L[i] * L[i] + R[i] * R[i];
         const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
         if (a > outPeak) outPeak = a;

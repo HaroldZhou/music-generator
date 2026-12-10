@@ -381,7 +381,9 @@ const DRUMS = {
     group: 'pop', label: '套鼓', labelEn: 'Drum Kit', kind: 'drumkit',
     range: [0, 127], gain: 0.9, pan: 0, send: 0.1, release: 0.05, velCurve: 1.1,
     pieces: {
-      kick:   { bank: 'kick',   gain: 0.84, pan: 0,     send: 0.03, tune: 0 },
+      kick:   { bank: 'kick',   gain: 0.82, pan: 0,     send: 0.03, tune: 0,
+                // 采样本体只到 63Hz，20–63Hz 靠这层正弦补（参照曲该带占 37%）
+                sub: { freq: 55, gain: 0.36, drop: 9, decay: 0.075, atk: 0.004 } },
       snare:  { bank: 'snare',  gain: 0.78, pan: 0.06,  send: 0.12, tune: 0 },
       hat:    { bank: 'hihat',  gain: 0.52, pan: 0.26,  send: 0.08, tune: 0, variant: 'closed' },
       tomLow: { bank: 'tom',    gain: 0.62, pan: -0.22, send: 0.14, tune: -5 },
@@ -504,35 +506,42 @@ export const MIX = {
   pop: {
     reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9 },
     master: {
-      drive: 0.15, ceiling: 0.94, width: 1.15, targetLufs: -13.5, minPeak: 0.78,
-      compress: { threshold: -25, ratio: 3.5, kneeDb: 7, attack: 0.0012, release: 0.08 },
+      // 与 rock 同因：−25dB / 3.5:1 实测吃 13.7dB 增益衰减，Crest 被压到 12.9。
+      // 峰值锁死时 Crest 只由 RMS 决定，压缩越重 Crest 越低，副歌就没有"起来"的感觉。
+      drive: 0.15, ceiling: 0.94, width: 1.15, targetLufs: -14.5,
+      compress: { threshold: -20, ratio: 2.2, kneeDb: 8, attack: 0.005, release: 0.13 },
     },
   },
   modern: {
     reverb: { seconds: 1.8, decay: 2.8, preDelay: 0.018, mix: 0.20, width: 0.95 },
     master: {
-      drive: 0.15, ceiling: 0.91, width: 1.1, targetLufs: -13.5, minPeak: 0.78,
+      drive: 0.15, ceiling: 0.91, width: 1.1, targetLufs: -13.5,
       compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
     },
   },
   wide: {
     reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0 },
     master: {
-      drive: 0.12, ceiling: 0.91, width: 1.5, targetLufs: -13, minPeak: 0.78,
+      drive: 0.12, ceiling: 0.91, width: 1.5, targetLufs: -13,
       compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
     },
   },
   rock: {
     reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85 },
     master: {
-      drive: 0.2, ceiling: 0.94, width: 1.2, targetLufs: -12.5, minPeak: 0.78,
-      compress: { threshold: -24, ratio: 5.0, kneeDb: 6, attack: 0.0008, release: 0.09 },
+      // 参照曲实测 RMS −17.9 / Crest 16.2；原来 −12.5 加 5:1 压缩，Crest 只剩 12.9，
+      // 副歌与主歌一样响、鼓的瞬态被压平 —— 这是"听着糊、不冲"的直接原因。
+      // 峰值锁在 0.94（−0.54dBFS）时，Crest 只由 RMS 决定：要 15dB 就必须 ≤ −15.5。
+      drive: 0.2, ceiling: 0.94, width: 1.0, targetLufs: -15.5,
+      compress: { threshold: -14, ratio: 1.7, kneeDb: 8, attack: 0.006, release: 0.16 },
     },
   },
   orch: {
     reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0 },
     master: {
-      drive: 0.06, ceiling: 0.92, width: 1.35, targetLufs: -16, minPeak: 0.8,
+      // 1.35 的 M/S 加宽把单声道损失推到 −1.7dB（参照 −1.1）。交响的宽度应该来自
+      // 声部摆位（一提左、大提右）和厅堂混响，不该靠相位差硬撑。
+      drive: 0.06, ceiling: 0.92, width: 1.1, targetLufs: -16,
     },
   },
 };
