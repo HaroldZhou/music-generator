@@ -183,7 +183,15 @@ export function auditGenre(score, genreId) {
 
   /* 7. 段落动态差 */
   const secs = score.sections || [];
-  if (secs.length >= 2 && score.barSec) {
+  const dynTargets = score.dynamics && score.dynamics.targets;
+  if (dynTargets && secs.length >= 2) {
+    // 动态已经搬到增益自动化（renderer 的 gain riding）上时，力度只负责音色，
+    // 再去量力度差就是在错的地方找对比。这里直接看各段目标响度的跨度。
+    const vals = secs.map((s) => dynTargets[s.name]).filter((v) => v != null);
+    const dbSpan = vals.length ? Math.max(...vals) - Math.min(...vals) : 0;
+    add('段落动态差 >= 3dB（增益自动化）', dbSpan >= 3, dbSpan.toFixed(1) + 'dB',
+      dbSpan >= 3 ? null : '各段目标响度几乎一样，缺少段落对比——这是最常见的"业余感"来源');
+  } else if (secs.length >= 2 && score.barSec) {
     // 段落起点用 bars 累加推出来，不依赖 score 里有没有 t0（有的编曲器没写）
     let acc = 0;
     const spans = secs.map((s) => {

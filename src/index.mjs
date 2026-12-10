@@ -35,7 +35,13 @@ function renderOne(score, lib, tag) {
   const wav = encodeWav16(audio);
   const file = join(OUT, `${tag}.wav`);
   writeFileSync(file, wav);
-  writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({ name: tag, tempo: score.tempo, barSec: (60 / score.tempo) * 4, mix: score.mix, sections: score.sections || [], notes: score.notes }));
+  writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({
+    name: tag, tempo: score.tempo, barSec: (60 / score.tempo) * 4, mix: score.mix,
+    // dynamics / sidechain 要落盘：验收工具（audit_genre）和分轨诊断都要读它，
+    // 否则"段落动态差"只能在力度里找，而动态已经搬到增益曲线上了。
+    dynamics: score.dynamics, sidechain: score.sidechain,
+    sections: score.sections || [], notes: score.notes,
+  }));
   const s = audio.stats;
   console.log(`${((Date.now() - t) / 1000).toFixed(1)}s`);
   console.log(`    -> ${file}`);

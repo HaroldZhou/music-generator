@@ -7,6 +7,14 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.10 的重点是"音量平衡"**：用户反馈"忽高忽低、低音发闷、高音切换突兀"。先调研了渐强渐弱的
+四种常见实现（线性 ramp / concave-convex / S 曲线 / 测量式 gain riding），选定 **S 曲线 + 测量式
+gain riding**：控制点不手画，而是"目标响度 − 实测响度"反推，编曲一改曲线自动跟随。段落响度跨度
+**20 LU → 8.4 LU**，交界最大跳变 **+9.6 → +5.9dB**。velocity 退回只做音色（段落力度系数 1.0 → 0.22
+并排除鼓），低频遮蔽改用 **sidechain**（底鼓落贝斯退 2.5dB）而非高通削薄，压缩器 release 从 160ms
+改到 280ms（原值比 168BPM 下底鼓最短间隔 89ms 还长，必然 pumping）。数据见
+`docs/optimization-backlog.md` 第 18 节。
+
 **v1.9 的重点是"一套鼓"**：v1.8 之前四首曲子一起改，问题不收敛，这一轮收窄到 jrock 一首。
 分轨一量才发现**套鼓各件差 49dB**（底鼓 −22dB、军鼓 −52dB、踩镲 −71dB），
 根因是 VCSL 鼓采样的力度层从来没校准过——标称力度差 0.23，录音电平差 23dB，顺序还是乱的。
@@ -55,7 +63,8 @@ src/
   core/voice.mjs           单音发声（采样重采样 / 合成兜底 / 技法选择 / 808 / FX）
   core/reverb.mjs          Freeverb 立体声混响
   core/master.mjs          高通 → 压缩 → M/S 加宽 → 前视限幅 → 响度目标
-  core/renderer.mjs        离线渲染总线（默认套用演奏法）
+  core/automation.mjs      音量自动化：K 加权测量 → 反推增益曲线 → smoothstep 应用（v1.10 新增）
+  core/renderer.mjs        离线渲染总线（默认套用演奏法 + 侧链让路 + 增益自动化）
   composer/theory.mjs      音阶/和弦/可复现随机
   composer/melody.mjs      动机变形 + 乐句生成（v1.1 新增）
   composer/phrasing.mjs    演奏法引擎：按乐器族自动标连奏/颤音/滑音/人性化（v1.1 新增）
@@ -79,6 +88,7 @@ tools/
   probe_kit.mjs            鼓件体检：起音窗 RMS/峰值/有效能量占比（v1.9 新增）
   probe_layers.mjs         力度层体检：各层电平是否单调、是否等距（v1.9 新增）
   probe_sub.mjs            低频落点：20–70Hz 的能量究竟在哪个频率（v1.9 新增）
+  loudness_curve.mjs       逐段短时响度曲线 + 交界跳变 + ASCII 图（v1.10 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
   verify_theory.mjs        乐理断言（355 项，含五声同宫系统与偏音集合）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
@@ -107,6 +117,7 @@ node tools/export_midi.mjs out/trap.score.json out/trap.mid --from 28 --bars 8
 node tools/analyze_roles.mjs out/pop.score.json --top 6
 node tools/analyze_continuity.mjs out/jrock.score.json --top 8
 node tools/compare_reference.mjs out/jrock.wav out/refs/Emotions-Run-High.wav --labels 自研,参照
+node tools/loudness_curve.mjs out/jrock.wav          # 逐段响度 + 交界跳变
 ```
 
 **零依赖**：不需要 `npm install`，Node 18+ 直接跑。（v1.1 移除了从未被引用的 `ffmpeg-static`。）
@@ -210,20 +221,25 @@ npm run genre -- out/trap.score.json guofengTrap      # 校验单首
 |---|---|---|---|---|---|
 | 峰值 | 0.94 | 0.88 | 0.91 | 0.85 | 未削顶 |
 | RMS | −15.8 dB | −16.0 dB | −13.2 dB | −16.5 dB | 流行/摇滚按发行电平，交响留动态 |
-| Crest | 15.3 dB | 14.9 dB | 12.3 dB | 15.1 dB | 动态没被压平（v1.9 摇滚 14.5→15.1） |
-| 低/中/高频 | 41/38/21 % | 38/32/30 % | 41/37/22 % | 44/42/14 % | 平衡（trap 低频偏重是体裁特征） |
-| 立体声相关度 | 0.86 | 0.52 | 0.85 | 0.90 | 声场靠声像摆位而非 M/S 加宽，转单声道不塌 |
+| Crest | 15.3 dB | 14.9 dB | 12.3 dB | 15.0 dB | 动态没被压平（v1.9 摇滚 14.5→15.1，v1.10 15.0） |
+| 低/中/高频 | 41/38/21 % | 38/32/30 % | 41/37/22 % | 44/43/13 % | 平衡（trap 低频偏重是体裁特征） |
+| 立体声相关度 | 0.86 | 0.52 | 0.85 | 0.92 | 声场靠声像摆位而非 M/S 加宽，转单声道不塌 |
 | 静音比例 | 2% | 3% | 2% | 3% | 没有乐器漏音 |
 
-jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.9 后）：
+jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.10 后）：
 
 | 指标 | jrock | 参照 | 说明 |
 |---|---|---|---|
-| Crest | 15.1 dB | 16.2 dB | 剩余差距来自贝斯八分音符近乎连续发声，属编曲而非混音 |
-| 20–63 Hz | 36.4 % | 37.6 % | 低频落点从 59Hz 修到 44Hz |
-| 63–125 Hz | 34.4 % | 32.5 % | |
-| 250–500 Hz | 19.1 % | 9.4 % | 仍是 2 倍：失真强力和弦在 D3/八度/谐波上必然堆在这里 |
+| Crest | 15.0 dB | 16.2 dB | 剩余差距来自贝斯八分音符近乎连续发声，属编曲而非混音 |
+| LRA | 14.7 LU | 9.4 LU | J-Rock"开闸"手法的代价：副歌仍比主歌响 2dB，但是推上去而非跳上去 |
+| 段落响度跨度（p10–p95） | 8.4 LU | 10.2 LU | v1.10 前是 20 LU |
+| 段内 200ms 极差（中位） | 9.7 dB | 6.1 dB | **未达标**，属编曲层节奏对齐，见 §18.9 |
+| 20–63 Hz | 34.5 % | 37.6 % | 低频落点从 59Hz 修到 44Hz |
+| 63–125 Hz | 38.0 % | 32.5 % | |
+| 125–250 Hz | 9.3 % | 15.3 % | 能量被挤到 250–500，见 §17 未解决项 |
+| 250–500 Hz | 7.6 % | 4.6 % | v1.9 是 19.1%，v1.10 压到 7.6% |
 | 8k 以上 | 0.2 % | 0.3 % | 踩镲是唯一来源 |
+| 谱质心 | 268 Hz | 260 Hz | |
 
 **5. 曲风合规**（`node tools/audit_genre.mjs <score.json> <genreId>`）：
 
@@ -233,7 +249,11 @@ jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.9 后）：
 | `pop` | 欧美流行 `westernPop` | 全部通过（动态差 0.25） |
 | `orchestra` | 影视交响 `cinematic` | 全部通过（动态差 0.25），1 项软提醒 |
 | `trap` | 国风 Trap `guofengTrap` | 全部通过：旋律调式覆盖 **100%**、偏音 **0%**、全谱含和声 4.8% |
-| `jrock` | 日式轻摇滚 `jRock` | 全部通过：调式覆盖 95.2%、旋律密度 1.40 音/拍 |
+| `jrock` | 日式轻摇滚 `jRock` | 全部通过：调式覆盖 95.4%、旋律密度 1.40 音/拍、段落动态差 **11.5dB** |
+
+`jrock` 的"段落动态差"从 v1.10 起读的是 `score.dynamics.targets`（增益自动化目标，
+判据 ≥3dB），不再读 velocity——动态搬到曲线上了，检查口径也得跟着搬。
+`pop`/`orchestra` 仍按 velocity 口径（它们没有配 `dynamics`）。
 
 `pop` 对 `cpop` 的那一项是 v1.7 换主奏时留下的：副歌旋律从长笛（`afl`/`fl`）改成
 `epiano`/`lead`，解决了原来 `afl`/`fl` 不在白名单的问题，但 `lead` 同样不在 `cpop`

@@ -392,7 +392,7 @@ const DRUMS = {
                 // 44Hz 是量出来的：参照曲（Emotions Run High）18–70Hz 的加权中心 49.9Hz、
                 // 峰值 43.1Hz，我们原来锁在 55Hz，低频整个偏高一个档，
                 // 结果能量全堆在 63–125Hz，20–63Hz 只有 9%（参照 37%）。
-                sub: { freq: 44, gain: 0.62, drop: 12, decay: 0.055, atk: 0.004 } },
+                sub: { freq: 44, gain: 0.74, drop: 12, decay: 0.072, atk: 0.004 } },
       // HitSN = 带响弦的军鼓（2–8kHz 有 12% 能量）；HitNS = 无响弦的敲边（99.6% 在 1kHz 以下）。
       // 不指定就会随机抽到敲边，军鼓听起来像木箱，整个中高频发空。
       snare:  { bank: 'snare',  gain: 1.05, pan: 0.06,  send: 0.12, tune: 0, variant: 'HitSN', maxLen: 0.30 },
@@ -550,7 +550,10 @@ export const MIX = {
       // Crest 就等于 −0.54 − RMS，要 16dB 就必须把 RMS 放到 −16.5。
       // 原来 −15.5 换来的是"更响但更平"，鼓的瞬态被压没了 —— 摇滚最忌讳这个。
       drive: 0.14, ceiling: 0.94, width: 1.0, targetLufs: -16.5,
-      compress: { threshold: -14, ratio: 1.7, kneeDb: 8, attack: 0.006, release: 0.16 },
+      // attack 6ms 会把底鼓的音头削掉，release 160ms 又短于底鼓的最短间隔
+      // （168BPM 下 0.25 拍 = 89ms），压缩器还没恢复就再次触发 —— 这就是"音量忽高忽低"
+      // 里那层节拍级的抽吸。放慢到 15ms / 280ms，让它跟段落而不是跟每一拍。
+      compress: { threshold: -16, ratio: 1.5, kneeDb: 10, attack: 0.015, release: 0.28 },
     },
   },
   orch: {

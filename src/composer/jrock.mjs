@@ -46,13 +46,32 @@ const JR_MOTIFS = {
 };
 
 /**
- * 段落力度。
+ * 段落目标响度（相对副歌，dB）。实际增益由 renderer 的 gain riding 测量后算出来，
+ * 这里只声明"想让它多响"。
  *
- * 实测参照曲的逐音力度跨度是 15.6dB，我们原来只有 10.2dB —— 主歌 0.78、
- * 副歌 1.0，只差 2.2dB，加上母带压缩之后整首曲子听起来"一个劲"。
- * J-Rock 的标准做法是主歌比副歌低 4–5dB，靠压缩后的反差做"开闸"，
- * 所以主歌压到 0.66（−3.6dB），过门再低一档，副歌保持 1.0 不动。
+ * 为什么不再用 SECTIONS.dyn 乘速度
+ * ─────────────────────────────
+ * v1.8 用 `vel *= dyn` 做段落强弱，实测段落间落差 9–12dB 全在 0.1 秒内完成，
+ * 而且速度同时改音色 —— 副歌一进来所有乐器一起变亮，听起来就是"啪"地换档。
+ * 现在分工：速度只管音色（只保留 ±1.5dB 的微差），响度交给 automation 的 S 曲线。
+ *
+ * 目标值参照实测：原来 intro −44 / 主歌 −32 / 副歌 −23.7 / 间奏 −33，
+ * 段落跨度 20dB，而参照曲的 p10–p95 只有 10 LU。这里收到 10dB。
  */
+const DYNAMICS = {
+  intro: -10.0,    // 单把吉他，远远地给动机
+  verse1: -4.0,    // 全队进来
+  pre1: -2.5,      // 蓄力
+  chorus1: 0,      // 开闸
+  inter: -5.0,     // 收
+  verse2: -3.5,
+  pre2: -2.5,
+  chorus2: 0,
+  bridge: -5.0,    // 再收
+  chorus3: 0.5,    // 最后一遍副歌，整首的最高点
+  outro: -11.0,
+};
+
 const SECTIONS = [
   { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.52 },
   { name: 'verse1', bars: 8, prog: 'p6415', role: 'verse', dyn: 0.66 },
@@ -162,8 +181,11 @@ export function composeJrock(opt = {}) {
     const kickOn = KICK[role] || KICK.verse;
     const nextChord = grid[i + 1] ? grid[i + 1].chord : c;
 
-    // 前奏前两小节只留一把吉他：先给动机，再让全队进来（密度对比也靠它拉开）
+    // 前奏分三步进场：第 1–2 小节只有一把吉他给动机，第 3 小节进贝斯和开放和弦，
+    // 第 4 小节才进鼓。原来贝斯+鼓+开放和弦全在第 3 小节一起砸进来，
+    // 实测 0.5 秒内跳 13dB —— 那就是"切换过于突兀"。
     const soloIntro = role === 'intro' && b < 2;
+    const drumsIn = !(role === 'intro' && b < 3);
 
     /* 低音层：八分音符旋律线，句尾导音接近下一个根音 */
     if (!soloIntro) {
@@ -198,12 +220,12 @@ export function composeJrock(opt = {}) {
       const drive = open ? 0.26 : 0.11;
       for (const m of power) {
         add('egtr', m, t0 + bt * beat, dur, vel, -0.34,
-          { art: 'long', hp: 200, drive, cab: 6000, gain: 1.45 });
+          { art: 'long', hp: 200, drive, cab: 6000, gain: 1.30 });
       }
     }
 
     /* 律动层：套鼓 */
-    if (!soloIntro) {
+    if (!soloIntro && drumsIn) {
       // 力度值要按"鼓手实际打多重"给，不能按"混音里想听多响"给。
       // 原来军鼓 0.58、踩镲 0.26，实测每击峰值比底鼓低 6.6dB / 15.6dB ——
       // 那不是鼓手在打摇滚，是有人在轻轻敲。混音平衡交给 pieces.gain。
@@ -260,11 +282,16 @@ export function composeJrock(opt = {}) {
     }
   }
 
-  /* ── 段落力度 ── */
+  /* ── 段落音色微差 ──
+     只用速度表达"这一段弹得稍微轻一点"，幅度压到 ±1.5dB（原来最大 −7.1dB）。
+     鼓不参与：真鼓手不会在主歌轻 34%，那是推子的活，交给 automation。 */
   for (const n of notes) {
     const barIdx = Math.floor(n.start / bar + 1e-6);
     const g = grid[barIdx];
-    n.vel = clamp(n.vel * (g ? g.sec.dyn : 0.75), 0.03, 1);
+    if (!g || n.inst === 'drums') continue;
+    const dyn = g.sec.dyn;
+    const timbre = 1 + (dyn - 1) * 0.22;   // 0.44 → 0.877（−1.1dB），1.0 → 1.0
+    n.vel = clamp(n.vel * timbre, 0.03, 1);
   }
 
   return {
@@ -272,6 +299,16 @@ export function composeJrock(opt = {}) {
     bars: barsTotal, duration: barsTotal * bar + 2.5,
     // J-Rock 的鼓是直的，不要 swing（默认鼓规则会把反拍踩镲往后推）
     phrasing: { swing: 0 },
+    // 段落响度走自动化曲线：上升 2 小节渐强（前奏进副歌要"推"上去），
+    // 下降 0.5 小节（副歌收进间奏是"收"，拖久了会散）
+    dynamics: {
+      targets: DYNAMICS, riseBars: 2, fallBars: 1.0, chorusDb: -24,
+      // 尾奏最后 1 小节开始收，收到曲末（后面 2.5s 只剩混响尾）
+      fadeOutAt: (barsTotal - 1) * bar, fadeOutSec: bar + 2.2,
+    },
+    // 底鼓与贝斯分频段打架：底鼓落下的瞬间让贝斯退 3dB，鼓一过立刻回来。
+    // 这比"把贝斯整体调小"或"高通削薄"都干净——低频能量不丢，只是让位。
+    sidechain: { target: 'ebass', source: 'drums', piece: 'kick', depthDb: 2.5, attack: 0.006, release: 0.07 },
     sections: SECTIONS.map((s, i) => ({
       name: s.name, bars: s.bars,
       startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0),
