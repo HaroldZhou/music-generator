@@ -42,13 +42,18 @@ const FAMILY_OF = (() => {
  * glide=跳进滑音深度(音分)；velRange=句内力度弧线幅度。
  */
 const RULES = {
-  wind: { gap: 0.42, legatoGap: 0.06, attackSkip: 0.020, relIn: 0.020, relOut: 0.30, vib: [16, 5.0, 0.22], glide: 45, velRange: 0.24 },
-  brass: { gap: 0.50, legatoGap: 0.05, attackSkip: 0.016, relIn: 0.020, relOut: 0.24, vib: [9, 5.4, 0.30], glide: 30, velRange: 0.18 },
-  bowed: { gap: 0.50, legatoGap: 0.07, attackSkip: 0.030, relIn: 0.015, relOut: 0.34, vib: [11, 5.2, 0.26], glide: 40, velRange: 0.22 },
-  bass: { gap: 0.80, legatoGap: 0.05, attackSkip: 0.012, relIn: 0.050, relOut: 0.10, vib: null, glide: 22, velRange: 0.10 },
-  plucked: { gap: 0.60, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, velRange: 0.14 },
-  keys: { gap: 0.60, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, velRange: 0.14 },
-  synth: { gap: 0.80, legatoGap: 0.05, attackSkip: 0, relIn: 0.03, relOut: 0.20, vib: null, glide: 0, velRange: 0.10 },
+  // overlap：连奏时前一音延长到"下一音起点前 overlap 秒"。
+  //   以前只设了短 release、却没延长时值，音在时值处就死了，
+  //   到下一音起音时已经归零 —— 这是"顿挫感"的主因。
+  // glideIv：只有跳进 ≥ 这个半音数才滑音。原来是 3（小三度），
+  //   旋律里三度以上跳进占多数，等于每个音都"扫"进去，听起来发飘。
+  wind: { gap: 0.42, legatoGap: 0.06, attackSkip: 0.020, relIn: 0.020, relOut: 0.30, vib: [16, 5.0, 0.22], glide: 45, glideIv: 7, glideP: 0.55, overlap: 0.002, velRange: 0.24 },
+  brass: { gap: 0.50, legatoGap: 0.05, attackSkip: 0.016, relIn: 0.020, relOut: 0.24, vib: [9, 5.4, 0.30], glide: 30, glideIv: 7, glideP: 0.45, overlap: 0.002, velRange: 0.18 },
+  bowed: { gap: 0.50, legatoGap: 0.07, attackSkip: 0.030, relIn: 0.015, relOut: 0.34, vib: [11, 5.2, 0.26], glide: 40, glideIv: 5, glideP: 0.55, overlap: 0.002, velRange: 0.22 },
+  bass: { gap: 0.80, legatoGap: 0.05, attackSkip: 0.012, relIn: 0.050, relOut: 0.10, vib: null, glide: 22, glideIv: 7, glideP: 0.30, overlap: 0.002, velRange: 0.10 },
+  plucked: { gap: 0.60, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, overlap: 0.002, bridge: 0.07, velRange: 0.14 },
+  keys: { gap: 0.60, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, overlap: 0.002, bridge: 0.07, velRange: 0.14 },
+  synth: { gap: 0.80, legatoGap: 0.05, attackSkip: 0, relIn: 0.03, relOut: 0.20, vib: null, glide: 0, overlap: 0.002, velRange: 0.10 },
   fx: { gap: 99, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, velRange: 0 },
   drums: { gap: 0, legatoGap: 0, attackSkip: 0, relIn: 0, relOut: 0, vib: null, glide: 0, velRange: 0 },
 };
@@ -94,14 +99,31 @@ function phraseSustained(list, fam, beat, seed) {
       n.phrased = true;
       touched++;
       const prev = i > 0 ? ph[i - 1] : null;
+      const next = i < len - 1 ? ph[i + 1] : null;
       const isFirst = i === 0, isLast = i === len - 1;
       const gap = prev ? n.start - (prev.start + prev.dur) : Infinity;
 
-      // 1. 连奏：句内紧邻的音不重新起音
-      if (mono && prev && gap <= R.legatoGap && gap > -0.6) {
+      // 1. 连奏：句内紧邻的音不重新起音，**并把时值延长到下一音起点**
+      //
+      //    只改包络不改时值是上一版最大的漏洞：音在 n.dur 处开始衰减，
+      //    release 只有 20ms，而到下一音还有 20–40ms 的空隙，
+      //    于是每个音都在下一音响起前就归零了 —— 这正是"顿挫"。
+      //    真实演奏里音会一直保持到下一个音按下（管乐换指、弦乐换弓、
+      //    贝斯换品都是这样），所以时值必须跟着延长。
+      //    同音反复（n 与 prev 同音高）不算连奏：连奏会跳过起音，
+      //    而重复音必须重新起音，否则听起来是"结巴"而不是"重复"。
+      const repeat = prev && prev.midi === n.midi;
+      if (mono && prev && !repeat && gap <= R.legatoGap && gap > -0.6) {
         n.legato = true;
         n.attackSkip = R.attackSkip * (0.85 + 0.3 * r());
         n.release = R.relIn;
+        if (next) {
+          const spacing = next.start - n.start;
+          // 后面接同音反复时留 10ms 缝给新起音，否则同相位叠加会顶出 6dB 鼓包
+          const same = next.midi === n.midi;
+          const reach = spacing - (same ? 0.010 : R.overlap);
+          if (reach > n.dur) n.dur = reach;
+        }
       } else if (n.release == null) {
         n.release = isLast ? R.relOut : R.relOut * 0.55;
       }
@@ -124,11 +146,19 @@ function phraseSustained(list, fam, beat, seed) {
         n.vibDelay = R.vib[2] * (0.85 + 0.35 * r());
       }
 
-      // 4. 滑音：三度以上跳进从偏低/偏高滑到位
-      if (R.glide && prev && Math.abs(n.midi - prev.midi) >= 3 && n.glideFrom == null) {
-        const sign = Math.sign(n.midi - prev.midi);
-        n.glideFrom = -sign * R.glide * (0.75 + 0.5 * r());
-        n.glideTime = 0.055 + 0.035 * r();
+      // 4. 滑音：只有五度以上跳进才滑，且不是每个都滑
+      //
+      //    原来是"≥ 小三度就滑"，实测 75–88% 的音都带滑音 —— 每个音都从
+      //    低 20 音分扫进来，旋律线听起来发飘、起音不稳。真实演奏里滑音
+      //    是表现手段，用在远距离跳进和句首，不是默认动作。
+      if (R.glide && prev && n.glideFrom == null) {
+        const iv = Math.abs(n.midi - prev.midi);
+        if (iv >= R.glideIv && r() < R.glideP) {
+          const sign = Math.sign(n.midi - prev.midi);
+          const scale = Math.min(1, (iv - R.glideIv + 3) / 7);   // 跳得越远滑得越深
+          n.glideFrom = -sign * R.glide * scale * (0.55 + 0.5 * r());
+          n.glideTime = 0.045 + 0.030 * r();
+        }
       }
 
       // 5. 句尾微拖（rubato），只给独奏声部，避免破坏合奏对齐
@@ -167,6 +197,27 @@ function phrasePlucked(list, fam, beat, seed) {
       }
     }
     i = j;
+  }
+
+  // 小间隙桥接：旋律音之间只差几十毫秒时，把时值延到下一音起点。
+  //
+  // 钢琴/吉他的"连奏"不是靠延音，而是靠**不提前松键**。原来时值按谱面写死
+  // （占空比 0.93），音在下一音前 7% 处就被止音了，听感上每个音都被"提起来"一次。
+  // 只桥接 gap < R.bridge 的接缝，真正的断奏（占空比 0.3 的闷音、扫弦）不受影响。
+  let k2 = 0;
+  while (k2 < list.length) {
+    const n = list[k2];
+    let j = k2 + 1;
+    while (j < list.length && Math.abs(list[j].start - n.start) < 0.004) j++;
+    const next = list[j];
+    if (next) {
+      const gap = next.start - (n.start + n.dur);
+      if (gap > -0.6 && gap < R.bridge) {
+        const reach = next.start - n.start - R.overlap;
+        if (reach > n.dur) n.dur = reach;
+      }
+    }
+    k2 = j;
   }
 
   // 时值与力度抖动：弹拨乐的人味在"不齐"上

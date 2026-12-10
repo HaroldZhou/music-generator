@@ -68,6 +68,34 @@ export function pickZone(zones, midi) {
 }
 
 /**
+ * 测量一个采样的自然衰减率（dB/秒），用于长音的电平补偿。
+ *
+ * 电贝斯这类"持续音"采样实际上是**带衰减的 one-shot**：实测 Karoryfer Growlybass
+ * 在 6 秒里掉了 30dB。谱面写一个 2.35 秒的全音符，声音就从 -18dB 掉到 -28dB ——
+ * 每个长音都"瘪下去"，听感上像一次轻微的顿挫。
+ * 补偿量上限由乐器配置的 sustainComp 给出，只补到"听起来不塌"为止，不追求完全平直。
+ */
+function sampleDecayDbPerSec(data) {
+  if (data._decay != null) return data._decay;
+  const ch = data.channels[0];
+  const len = data.length;
+  const sr = data.sampleRate;
+  const win = Math.max(64, Math.min(Math.round(sr * 0.05), Math.floor(len / 20)));
+  const rmsAt = (o) => {
+    let sum = 0, c = 0;
+    for (let i = 0; i < win && o + i < len; i++) { sum += ch[o + i] * ch[o + i]; c++; }
+    return c ? Math.sqrt(sum / c) : 0;
+  };
+  const a = rmsAt(Math.floor(len * 0.10));
+  const b = rmsAt(Math.floor(len * 0.55));
+  const dt = (0.55 - 0.10) * len / sr;
+  data._decay = (dt > 0 && a > 1e-6 && b > 1e-6)
+    ? (20 * Math.log10(b / a)) / dt
+    : 0;
+  return data._decay;
+}
+
+/**
  * 采样重采样进总线。
  * @param {Float32Array[]} out 目标立体声总线
  * @param {Float32Array[]} send 混响发送总线
@@ -100,6 +128,18 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   const vel = note.vel != null ? note.vel : 0.7;
   const vcurve = def.velCurve || 1;
   const amp = def.gain * (zone.gain || 1) * gain * Math.pow(vel, vcurve) * gainScale;
+
+  // 长音电平补偿：抵消采样本身的衰减，避免每个长音都"瘪下去"
+  const compMax = def.sustainComp || 0;
+  let compGain = 1;
+  let compStep = 1;
+  let compDb = 0;
+  let compStepDb = 0;
+  if (compMax > 0 && !natural && note.dur > 0.45) {
+    const decay = sampleDecayDbPerSec(data);            // 负值 = 衰减
+    const rate = Math.min(compMax, -decay);             // dB/秒，最多补 compMax
+    if (rate > 0.3) { compStepDb = rate / sr; compStep = Math.pow(10, compStepDb / 20); }
+  }
   // 声像：乐器默认位置为主，编曲器给的 pan 只当 ±0.4 的偏移量，
   // 避免编曲层的粗略声像把注册表里精心摆好的声部位置冲掉。
   const panOff = note.pan != null ? note.pan * 0.4 : 0;
@@ -119,6 +159,7 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   let i = 0;
   const n = endSamp - startSamp;
   const relStart = natural ? n : durSamp;   // 松键点（相对本音）；natural 时不释放
+  const tailFade = Math.max(64, Math.round(sr * 0.006));
   for (let k = 0; k < n; k++) {
     const t = k / sr;
     const idx = Math.floor(pos);
@@ -135,9 +176,21 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
     let env = 1;
     if (k < fadeIn) env = k / fadeIn;
     if (k > relStart) {
-      const t = (k - relStart) / Math.max(1, relSamp);
-      if (t >= 1) break;
-      env *= Math.cos(t * Math.PI * 0.5);
+      const rt = (k - relStart) / Math.max(1, relSamp);
+      if (rt >= 1) break;
+      env *= Math.cos(rt * Math.PI * 0.5);
+    }
+    // 采样自然衰减的补偿（逐样本乘法，不额外开方）
+    if (compStep !== 1 && compDb < compMax) {
+      compGain *= compStep;
+      compDb += compStepDb;
+      env *= compGain;
+    }
+    // 采样提前耗尽：6ms 淡出，避免硬切造成"咔"的爆音
+    if (idx > srcLen - tailFade) {
+      const left = (srcLen - idx) / stepAdj;
+      if (left <= 0) break;
+      if (left < tailFade) env *= left / tailFade;
     }
 
     const o = startSamp + k;

@@ -345,7 +345,7 @@ const ORCH = {
   ebass: {
     group: 'pop', label: '电贝斯', labelEn: 'Electric Bass', kind: 'sample',
     articulations: { [ART.LONG]: [S('ebass', 28, 60)] },
-    range: [28, 60], gain: 0.52, pan: 0, send: 0.05, release: 0.15, velCurve: 1.0,
+    range: [28, 60], gain: 0.52, pan: 0, send: 0.05, release: 0.15, velCurve: 1.0, sustainComp: 8,
     note: 'Karoryfer Growlybass sustain（pp/p/f/ff 四层，CC0）',
   },
 };

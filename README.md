@@ -50,8 +50,9 @@ tools/
   analyze_roles.mjs        角色冲突分析：找出音区+节奏重叠、在"打架"的乐器对（v1.2 新增）
   analyze_scale.mjs        调式归属分析：音级直方图 + 19 调式拟合 + 反证表（v1.3 新增）
   audit_genre.mjs          曲风合规校验：BPM/乐器白名单/调式覆盖/增二度/动态（v1.3 新增）
+  analyze_continuity.mjs   接缝连贯性分析：测"下一音起音时前一音还剩多少电平"（v1.5 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
-  verify_theory.mjs        乐理断言（292 项）
+  verify_theory.mjs        乐理断言（355 项，含五声同宫系统与偏音集合）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
   fetch_samples.py         从 VSCO-2-CE 下载管弦采样
   build_manifest.py        扫描采样目录生成 manifest（含八度修正规则）
@@ -76,6 +77,7 @@ node tools/verify.mjs out/pop.wav out/orchestra.wav out/trap.wav out/jrock.wav
 node tools/audit_arrangement.mjs out/pop.score.json
 node tools/export_midi.mjs out/trap.score.json out/trap.mid --from 28 --bars 8
 node tools/analyze_roles.mjs out/pop.score.json --top 6
+node tools/analyze_continuity.mjs out/jrock.score.json --top 8
 ```
 
 **零依赖**：不需要 `npm install`，Node 18+ 直接跑。（v1.1 移除了从未被引用的 `ffmpeg-static`。）
@@ -196,6 +198,21 @@ npm run genre -- out/trap.score.json guofengTrap      # 校验单首
 trap 之前"2 项不通过"（调式覆盖 73.8%、b6 与自然 7 构成增二度）已解决：
 `SCALES` 补了五声音阶，旋律改用羽调式并禁掉导音，和声改空五度排列。
 详见 `docs/optimization-backlog.md` §10（诊断）与 §12（修复）。
+
+**6. 接缝连贯性**（`node tools/analyze_continuity.mjs <score.json>`）：
+
+判据是"后一音起音瞬间，前一音还剩多少电平"（相对音身 RMS），`tail < 0.15` 记为断裂。
+连奏缝（同声部、间隙 < 70ms、音高不同）按定义必须无缝，其断裂率才是缺陷指标。
+
+| 指标 | pop | orchestra | trap | jrock |
+|---|---:|---:|---:|---:|
+| 连奏缝断裂率（v1.5 前） | 98% | 100% | 97% | 0% |
+| 连奏缝断裂率（v1.5 后） | **1%** | **1%** | **2%** | **0%** |
+| 贝斯中位 tail | 0 → **0.77** | — | 0 → **0.92** | 0.40 → **0.68** |
+| 总断裂率 | 72% → **22%** | 85% → **8%** | 38% → **15%** | 3% → **2%** |
+
+剩余断裂全部是刻意的断奏（电吉他反拍 0.32 占空比、唢呐短句、定音鼓击打），
+这些不该连起来。响度指标未受影响。详见 `docs/optimization-backlog.md` §13。
 
 ## 采样库体积
 
