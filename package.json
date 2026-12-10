@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风/日式轻摇滚音乐生成引擎（零依赖）",
@@ -21,6 +21,7 @@
     "genre": "node tools/audit_genre.mjs",
     "genres": "node tools/audit_genre.mjs --list",
     "render:jrock": "node src/index.mjs jrock",
-    "continuity": "node tools/analyze_continuity.mjs out/jrock.score.json --top 8"
+    "continuity": "node tools/analyze_continuity.mjs out/jrock.score.json --top 8",
+    "ref": "node tools/compare_reference.mjs out/jrock.wav out/refs/Emotions-Run-High.wav --labels 自研jrock,参照摇滚"
   }
 }

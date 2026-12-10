@@ -51,6 +51,7 @@ tools/
   analyze_scale.mjs        调式归属分析：音级直方图 + 19 调式拟合 + 反证表（v1.3 新增）
   audit_genre.mjs          曲风合规校验：BPM/乐器白名单/调式覆盖/增二度/动态（v1.3 新增）
   analyze_continuity.mjs   接缝连贯性分析：测"下一音起音时前一音还剩多少电平"（v1.5 新增）
+  compare_reference.mjs    与参照曲同口径对比：FFT 频谱/动态/声场/密度（v1.6 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
   verify_theory.mjs        乐理断言（355 项，含五声同宫系统与偏音集合）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
@@ -78,6 +79,7 @@ node tools/audit_arrangement.mjs out/pop.score.json
 node tools/export_midi.mjs out/trap.score.json out/trap.mid --from 28 --bars 8
 node tools/analyze_roles.mjs out/pop.score.json --top 6
 node tools/analyze_continuity.mjs out/jrock.score.json --top 8
+node tools/compare_reference.mjs out/jrock.wav out/refs/Emotions-Run-High.wav --labels 自研,参照
 ```
 
 **零依赖**：不需要 `npm install`，Node 18+ 直接跑。（v1.1 移除了从未被引用的 `ffmpeg-static`。）
