@@ -45,18 +45,26 @@ const JR_MOTIFS = {
   chorus: [{ d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 3, b: 0.5 }, { d: 2, b: 0.5 }, { d: 3, b: 1 }, { d: 0, b: 1 }],
 };
 
+/**
+ * 段落力度。
+ *
+ * 实测参照曲的逐音力度跨度是 15.6dB，我们原来只有 10.2dB —— 主歌 0.78、
+ * 副歌 1.0，只差 2.2dB，加上母带压缩之后整首曲子听起来"一个劲"。
+ * J-Rock 的标准做法是主歌比副歌低 4–5dB，靠压缩后的反差做"开闸"，
+ * 所以主歌压到 0.66（−3.6dB），过门再低一档，副歌保持 1.0 不动。
+ */
 const SECTIONS = [
-  { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.60 },
-  { name: 'verse1', bars: 8, prog: 'p6415', role: 'verse', dyn: 0.78 },
-  { name: 'pre1', bars: 4, prog: 'p4536', role: 'pre', dyn: 0.90 },
+  { name: 'intro', bars: 4, prog: 'p1645', role: 'intro', dyn: 0.52 },
+  { name: 'verse1', bars: 8, prog: 'p6415', role: 'verse', dyn: 0.66 },
+  { name: 'pre1', bars: 4, prog: 'p4536', role: 'pre', dyn: 0.82 },
   { name: 'chorus1', bars: 8, prog: 'p4536', role: 'chorus', dyn: 1.0 },
-  { name: 'inter', bars: 4, prog: 'p1645', role: 'inter', dyn: 0.70 },
-  { name: 'verse2', bars: 8, prog: 'p6415', role: 'verse2', dyn: 0.80 },
-  { name: 'pre2', bars: 4, prog: 'p4536', role: 'pre2', dyn: 0.92 },
+  { name: 'inter', bars: 4, prog: 'p1645', role: 'inter', dyn: 0.56 },
+  { name: 'verse2', bars: 8, prog: 'p6415', role: 'verse2', dyn: 0.68 },
+  { name: 'pre2', bars: 4, prog: 'p4536', role: 'pre2', dyn: 0.84 },
   { name: 'chorus2', bars: 8, prog: 'p4536', role: 'chorus2', dyn: 1.0 },
-  { name: 'bridge', bars: 4, prog: 'p2516', role: 'bridge', dyn: 0.68 },
+  { name: 'bridge', bars: 4, prog: 'p2516', role: 'bridge', dyn: 0.54 },
   { name: 'chorus3', bars: 8, prog: 'p4536', role: 'chorus3', dyn: 1.0, mod: 2 },
-  { name: 'outro', bars: 4, prog: 'p1645', role: 'outro', dyn: 0.52 },
+  { name: 'outro', bars: 4, prog: 'p1645', role: 'outro', dyn: 0.44 },
 ];
 
 /** 底鼓落点（拍）。反拍与十六分位置越多，推进感越强。 */

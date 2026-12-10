@@ -231,6 +231,51 @@ function phrasePlucked(list, fam, beat, seed) {
   return list.length;
 }
 
+/**
+ * 句尾延长（agogic lengthening）。
+ *
+ * 现在的人性化只有 ±6ms 的**随机**抖动，听起来是"不稳"，不是"有表情"。
+ * 真人演奏的时值偏差是有方向的：一句唱完，最后 1–2 个音会自然延长并收弱，
+ * 这叫收句（cadence）。缺了它，每个乐句都像被刀切平。
+ *
+ * 只改时值、不改起点。改起点会和鼓的固定网格错开，产生 flam；
+ * 而"音多响一会儿"已经足够让句尾有落点。
+ *
+ * @param {Array} list 同一乐器的音符（未排序也可以）
+ * @param {number} beat 一拍秒数
+ * @param {number} amount 延长比例，0.06 = 6%
+ */
+function applyRubato(list, beat, amount) {
+  if (!(amount > 0) || list.length < 3) return;
+  const sorted = list.slice().sort((a, b) => a.start - b.start);
+  // 起始时间相同的音算一个"事件"（和弦不能被拆开延长）
+  const ev = [];
+  for (const n of sorted) {
+    const last = ev[ev.length - 1];
+    if (last && Math.abs(last[0].start - n.start) < 0.004) last.push(n);
+    else ev.push([n]);
+  }
+  const gapThr = beat * 0.9;    // 与下一事件间隔超过 0.9 拍 = 句读
+  const endOf = (e) => Math.max(...e.map((n) => n.start + n.dur));
+
+  let i = 0;
+  while (i < ev.length) {
+    let j = i;
+    while (j + 1 < ev.length && ev[j + 1][0].start - endOf(ev[j]) < gapThr) j++;
+    if (j > i) {
+      const limit = j + 1 < ev.length ? ev[j + 1][0].start : Infinity;
+      for (const n of ev[j]) {
+        const room = limit - n.start - 0.03;
+        if (room > n.dur) n.dur = Math.min(n.dur * (1 + amount), room);
+        n.vel = clamp((n.vel != null ? n.vel : 0.5) * 0.93, 0.03, 1);
+      }
+      // 倒数第二个事件也跟着松一点，避免只有最后一个音突兀地长
+      for (const n of ev[j - 1]) n.dur *= 1 + amount * 0.4;
+    }
+    i = j + 1;
+  }
+}
+
 /** 鼓：只做 swing 与鬼音的微抖动，重拍不动 */
 function phraseDrums(list, beat, seed, swingScale = 1) {
   const r = rng(hashSeed('drums' + list[0].inst) ^ seed);
@@ -281,6 +326,18 @@ export function applyPhrasing(score, opts = {}) {
     else if (fam === 'plucked' || fam === 'keys') touched += phrasePlucked(list, fam, beat, seed);
     else if (fam === 'fx') { for (const n of list) n.phrased = true; }
     else touched += phraseSustained(list, fam, beat, seed);
+  }
+
+  // 句尾延长：默认关闭，由编曲器显式开启（phrasing.rubato）。
+  // 摇滚/日系轻摇滚要的是"直"，开了会变拖；流行与交响需要收句。
+  const rubato = opts.rubato != null ? opts.rubato
+    : (score.phrasing && score.phrasing.rubato) || 0;
+  if (rubato > 0) {
+    for (const [inst, list] of groups) {
+      const fam = familyOf(inst);
+      if (fam === 'drums' || fam === 'fx') continue;
+      applyRubato(list, beat, rubato);
+    }
   }
   return touched;
 }

@@ -177,6 +177,8 @@ export function composePop(opt = {}) {
   return {
     name: 'pop', mix: 'pop', tempo, keyMidi, scale: scaleName,
     bars: totalBars, duration: totalBars * bar + 2.5,
+    // 句尾延长 6%：流行曲的乐句需要"收"，否则每个乐句都被切平
+    phrasing: { rubato: 0.06 },
     sections: SECTIONS.map((s, i) => ({
       name: s.name, bars: s.bars, dyn: s.dyn,
       t0: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) * bar,

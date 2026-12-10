@@ -166,6 +166,8 @@ export function composeOrchestra(opt = {}) {
     tempo, keyMidi, scale: scaleName,
     bars: totalBars,
     duration: totalBars * bar + 3.5,
+    // 交响更需要收句：长音的句尾延长是配器层面的"呼吸"
+    phrasing: { rubato: 0.09 },
     sections: SECTIONS.map(s => ({ name: s.name, bars: s.bars, startBar: secStart.get(s.name) })),
     notes,
   };
