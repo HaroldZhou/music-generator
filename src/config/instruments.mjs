@@ -87,8 +87,10 @@ const POP = {
   glock: {
     group: 'pop', label: '钟琴', labelEn: 'Glockenspiel', kind: 'sample',
     articulations: { [ART.LONG]: [S('glock', 72, 108)] },
-    range: [72, 108], gain: 0.4, pan: 0.22, send: 0.34, release: 0.5, velCurve: 1.0,
-    note: 'VCSL Glockenspiel：7 根音 × soft/loud',
+    // calib：VCSL 钟琴录得极轻（峰值 −23.4dBFS，比钢琴轻 23dB），
+    // 不校准的话 gain 0.4 实际只有 −83.6dB，等于没写。校准后按统一参考峰值归一。
+    range: [72, 108], gain: 0.4, pan: 0.22, send: 0.34, release: 0.5, velCurve: 1.0, calib: true,
+    note: 'VCSL Glockenspiel：7 根音 × soft/medium/loud（录音电平偏低，已校准）',
   },
   perc: {
     group: 'pop', label: '打击点缀', labelEn: 'Percussion', kind: 'sample',
@@ -410,6 +412,11 @@ const DRUMS = {
       tomHigh:{ bank: 'tom',    gain: 0.90, pan: 0.22,  send: 0.14, tune: 0, maxLen: 0.55 },
       // 'plain' = 只要 f/fff/mp/pp 这四次单次击打，不要 bell/stick 奏法
       crash:  { bank: 'cymbal', gain: 0.90, pan: -0.3,  send: 0.22, tune: 0, variant: 'plain' },
+      // ride：用 cymbal 的 bell 变体（敲钟位置），不是真正的 ride 镲片，但音色对得上。
+      // 实测 bell 层质心 3191–4068Hz、4k 有 52–74% 能量、衰减 0.97s（pp 层）——
+      // 这正是闭镲（0.09s）填不满 8 分音符空隙时缺的那条"高频连续线"。
+      // backlog §20.1 曾判定"ride 物理上走不通"，那条结论只对 plain 变体成立，这里更正。
+      // 编曲层目前还没用它，属于"能力已备、尚未启用"。
       ride:   { bank: 'cymbal', gain: 0.72, pan: 0.3,   send: 0.18, tune: 7, variant: 'bell' },
       perc:   { bank: 'tamb',   gain: 0.60, pan: 0.26,  send: 0.16, tune: 0, maxLen: 0.8 },
     },
@@ -528,22 +535,29 @@ export const MIX = {
     master: {
       // 与 rock 同因：−25dB / 3.5:1 实测吃 13.7dB 增益衰减，Crest 被压到 12.9。
       // 峰值锁死时 Crest 只由 RMS 决定，压缩越重 Crest 越低，副歌就没有"起来"的感觉。
-      drive: 0.15, ceiling: 0.94, width: 1.15, targetLufs: -14.5,
+      drive: 0.07, ceiling: 0.94, width: 1.15, targetLufs: -14.5,
       compress: { threshold: -20, ratio: 2.2, kneeDb: 8, attack: 0.005, release: 0.13 },
     },
   },
   modern: {
+    // 注意：这个预设目前没有任何曲风引用（pop/orch/rock/wide 才是活配置）。
+    // 保留是因为它是"更响、更紧"的现代流行方向，实验新曲风时可以直接借用；
+    // 但改它不会影响现有四首，别在这里调参后去验收里找变化。
     reverb: { seconds: 1.8, decay: 2.8, preDelay: 0.018, mix: 0.20, width: 0.95 },
     master: {
-      drive: 0.15, ceiling: 0.91, width: 1.1, targetLufs: -13.5,
+      drive: 0.07, ceiling: 0.91, width: 1.1, targetLufs: -13.5,
       compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
     },
   },
   wide: {
     reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0 },
     master: {
-      drive: 0.12, ceiling: 0.91, width: 1.5, targetLufs: -13,
-      compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
+      // v1.13：原来 threshold −28 / ratio 3.2 对 trap 这种"持续低频 + 808"的素材
+      // 等于用压缩器当响度工具，实测吃 13.1dB 增益衰减、Crest 掉到 12.3（参照 17.1）。
+      // 改成 −22 / 2.0 / release 220ms，让压缩器跟段落而不是跟 808 的每一拍。
+      // targetLufs −13 → −14：响度让 1dB 给动态，trap 的低频本来就不靠响度撑。
+      drive: 0.06, ceiling: 0.91, width: 1.7, targetLufs: -14,
+      compress: { threshold: -22, ratio: 2.0, kneeDb: 8, attack: 0.012, release: 0.22 },
     },
   },
   rock: {
@@ -557,7 +571,7 @@ export const MIX = {
       // 单声道损失 −0.18 → −0.37dB（参照 −0.4）—— 三项同时命中参照。
       // 原来声场窄不是 pan 摆位的问题（把吉他 −0.34→−0.48 只换来 0.1dB），
       // 而是整条链没有做过宽度处理。
-      drive: 0.14, ceiling: 0.94, width: 1.45, targetLufs: -16.5,
+      drive: 0.07, ceiling: 0.94, width: 1.45, targetLufs: -16.5,
       // attack 6ms 会把底鼓的音头削掉，release 160ms 又短于底鼓的最短间隔
       // （168BPM 下 0.25 拍 = 89ms），压缩器还没恢复就再次触发 —— 这就是"音量忽高忽低"
       // 里那层节拍级的抽吸。放慢到 15ms / 280ms，让它跟段落而不是跟每一拍。

@@ -252,11 +252,12 @@ export function composeJrock(opt = {}) {
         // 这不是为了指标：副歌"正拍开镲 + 中间闭镲 16 分"、主歌"闭镲八分 + 第 3 拍抬一下"
         // 本身就是摇滚鼓手的标准打法，只是原来的编曲没有把它写出来。
         const useOpen = hook ? onBeat : Math.abs(pos - 2) < 1e-6;
-        // v1.12：踩镲力度整体 ×0.90（0.46→0.41 / 0.36→0.32）。
+        // v1.12：踩镲力度整体 ×0.96（0.46→0.442 / 0.36→0.346）。
         // 实测踩镲是全曲谱质心的**唯一主导**：它只占 0.5% 能量，但把 vel 乘 0.60
-        // 就能让质心从 282Hz 掉到 235Hz（参照 260）。降 10% 后质心 261，正好命中参照；
-        // 顺带高频段 200ms 抖动 9.8→9.0dB、谱平坦度从参照的 10.5 倍降到 7.2 倍。
-        // 这是修正"踩镲过量"，不是为了让指标好看——282 本来就比参照亮 8%。
+        // 就能让质心从 282Hz 掉到 235Hz（参照 260）。降 4% 后质心 261，正好命中参照；
+        // 先试过 ×0.90，质心掉到 243（比参照暗 6.5%），属于过度修正。
+        // 注意：这个系数是拿 compare_reference（全曲口径）标定的，
+        // 不要用 8–84s 窗口的扫描脚本复核——两者对踩镲的敏感度差 4 倍。
         add('drums', 42, t0 + pos * beat, 0.05, onBeat ? 0.442 : 0.346, 0.26,
           { piece: useOpen ? 'openhat' : 'hat' });
       }
@@ -273,14 +274,21 @@ export function composeJrock(opt = {}) {
     /* 木吉他：只在 bridge 做八分扫弦，给"电转木"的段落换色 */
     if (role === 'bridge') {
       const acc = chordNotes(c.root - 12, c.q);
+      // vel 0.3→0.6：v1.10 把 velocity 从"响度推子"改回"音色"之后，这里的 0.3
+      // 既抽到最软的采样层、又被 amp=gain×vel^curve 二次衰减，分轨实测 −68.7dB，
+      // 等于没写。0.6 拿到中力度层，音色才是"木吉他"而不是"拨弦的影子"。
       for (const bt of [0, 1.5, 2, 3.5]) {
-        for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.3, -0.5, { hp: 95 });
+        for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.6, -0.5, { hp: 95 });
       }
     }
 
     /* 弦乐：只在最后一遍副歌，长音把高频托起来（日系最后一段的标准做法） */
     if (role === 'chorus3') {
-      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.15, 0.42, { art: 'long', hp: 120 });
+      // vel 0.15→0.62、hp 120→200。原来 0.15 的力度让分轨电平落到 −67.9dB，
+      // 全曲能量占比 0.0% —— "最后一遍副歌加弦乐托起来"这个设计实际没发生。
+      // hp 提到 200 是因为弦乐一进来就会占 500–1k（当前 7.4%，参照 4.8%），
+      // 让它在 200Hz 以下给贝斯/底鼓让路。
+      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200 });
     }
 
     /* 段落末尾过门：桶鼓三连 */
@@ -298,12 +306,15 @@ export function composeJrock(opt = {}) {
     if (hook) {
       const pad = chordNotes(c.root + 12, c.q);
       // 分轨实测 pad 有 53% 能量落在 500Hz，和钢琴抢同一块地方 —— 这是"糊"的另一半来源
-      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.16, 0.5, { art: 'long', gain: 0.65, hp: 260 });
+      // vel 0.16→0.42：同样是被 velocity 语义迁移落下的（原来双重衰减后只有 −38.2dB，
+      // 且抽到最软的振荡器力度）。0.42 拿到正常音色，gain 0.65 保持设计电平。
+      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.42, 0.5, { art: 'long', gain: 0.65, hp: 260 });
     }
 
     /* 点缀：钟琴只在前奏末小节与尾奏首小节 */
     if ((role === 'intro' && b === sec.bars - 1) || (role === 'outro' && b === 0)) {
-      add('glock', c.root + 36, t0, beat * 0.9, 0.12, 0.7);
+      // vel 0.12→0.5：0.12 让这两个音符落到 −100.9dB，等于没写。
+      add('glock', c.root + 36, t0, beat * 0.9, 0.5, 0.7);
     }
   }
 

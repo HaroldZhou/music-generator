@@ -51,10 +51,23 @@ export function processReverb(send, sr, cfg) {
   const fb = room;
   const wet = [new Float32Array(send[0].length), new Float32Array(send[1].length)];
 
+  // 预延迟：干声与第一次反射之间的间隔。
+  // 没有它，混响和直达声同时到达，听觉上"贴脸"——所有声部挤在同一个前后位置上。
+  // 8–28ms 是流行/摇滚的常用区间（再长会听成"回声"，再短等于没有）。
+  // 这个参数在 MIX 里配了很久，但一直没实现，属于"配置写了不生效"。
+  const preSamp = Math.max(0, Math.round((cfg.preDelay || 0) * sr));
+  let input = send;
+  if (preSamp > 0 && preSamp < send[0].length) {
+    input = [new Float32Array(send[0].length), new Float32Array(send[1].length)];
+    for (let ch = 0; ch < 2; ch++) {
+      input[ch].set(send[ch].subarray(0, send[ch].length - preSamp), preSamp);
+    }
+  }
+
   for (let ch = 0; ch < 2; ch++) {
     const combs = COMB.map(d => new Comb(Math.floor((d + ch * STEREO_SPREAD) * scale)));
     const aps = ALLPASS.map(d => new Allpass(Math.floor((d + ch * STEREO_SPREAD) * scale)));
-    const src = send[ch];
+    const src = input[ch];
     const dst = wet[ch];
     for (let i = 0; i < src.length; i++) {
       const x = src[i] * 0.015;

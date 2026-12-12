@@ -54,7 +54,7 @@ const N = 4096;
 const HOP = 2048;
 const BANDS = [20, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
-function analyze(path) {
+export function analyze(path) {
   const audio = decodeWav(readFileSync(path));
   const L = audio.channels[0];
   const R = audio.channels[1] || audio.channels[0];   // 单声道采样按双声道处理
@@ -210,6 +210,10 @@ function analyze(path) {
 
 /* ---------- CLI ---------- */
 
+// 被 tools/regress.mjs 当模块 import 时不执行 CLI，否则 import 一次就打印一张表。
+const IS_CLI = /compare_reference\.mjs$/.test((process.argv[1] || '').replace(/\\/g, '/'));
+if (IS_CLI) {
+
 const args = process.argv.slice(2);
 const li = args.indexOf('--labels');
 const labels = li >= 0 ? args[li + 1].split(',') : [];
@@ -251,3 +255,5 @@ for (let b = 0; b < BANDS.length; b++) {
 }
 
 if (process.argv.includes('--json')) console.log('\n' + JSON.stringify(rows, null, 1));
+
+}

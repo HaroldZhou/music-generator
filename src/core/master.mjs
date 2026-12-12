@@ -117,6 +117,39 @@ function limitStereo(L, R, sr, ceiling, cfg = {}) {
   }
 }
 
+/**
+ * 并联饱和：母线"密度/胶水感"的来源。
+ *
+ * 为什么是并联而不是整段 tanh：v1.7 试过对整段波形做 tanh，等于给全曲加了一层软压缩，
+ * Crest 从 16 直接掉到 12，动态全没了。并联的意思是——干路保持线性，
+ * 只把过载支路按 15–25% 混回去：谐波填在峰与峰之间，听感变"实"，
+ * 峰值由干路决定，所以 Crest 不会被吃掉。
+ *
+ * 为什么需要它：MIX 里四个曲风都配了 drive（0.06–0.15），但 master() 从来没读过，
+ * 这个参数从 v1.7 起就是装饰。补上之后，`drive` 才真正对应"这台母带机的过载量"。
+ *
+ * 归一化用 tanh(k) 而不是 k：支路峰值对齐到 1，混合时不会被支路拖低整体电平。
+ * 代价是低电平段被抬得更多（tanh(k)/k ≈ 2.4 倍小信号增益），
+ * 这正是母线饱和的听感来源——弱奏变实，但 Crest 会轻微下降，所以 mix 要克制。
+ */
+function saturate(L, R, drive) {
+  const amt = drive || 0;
+  if (amt <= 0) return;
+  // 系数是量出来的，不是拍的：
+  // 第一版用 k=1+amt*10、mix=amt*1.5，jrock 的 Crest 从 14.2 掉到 13.0（−1.2dB）——
+  // 小信号增益被抬到 2.4 倍，等于给全曲加了一层 4–5dB 的向上压缩，把 v1.11 好不容易
+  // 修回来的峰均比又吃掉了。现在压到 k=1+amt*6、mix=amt*0.8（drive 0.14 → 1.84 / 0.11），
+  // 小信号增益 1.9 倍、混合后约 +0.9dB，属于"听得出密度、量不出 Crest"的区间。
+  const k = 1 + amt * 6;
+  const mix = Math.min(0.3, amt * 0.8);
+  const norm = Math.tanh(k) || 1;
+  const dry = 1 - mix;
+  for (let i = 0; i < L.length; i++) {
+    L[i] = L[i] * dry + (Math.tanh(L[i] * k) / norm) * mix;
+    R[i] = R[i] * dry + (Math.tanh(R[i] * k) / norm) * mix;
+  }
+}
+
 export function master(buf, sr, cfg = {}) {
   const [L, R] = buf;
   highpass(L, sr, 28);
@@ -125,6 +158,9 @@ export function master(buf, sr, cfg = {}) {
   // 1. 轻压缩（配置里没有 compress 就跳过，保持向后兼容）
   let maxGr = 0;
   if (cfg.compress) maxGr = compress(L, R, sr, cfg.compress);
+
+  // 2. 并联饱和（在压缩之后：压缩器不该去响应饱和产生的谐波）
+  saturate(L, R, cfg.drive);
 
   // 2. 峰值探测（用 99.9 分位，避免单个采样点决定增益）
   const probe = [];

@@ -335,11 +335,18 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   const spread = p.spread || 0;
   const phases = [];
   const freqs = [];
+  // 相位必须由音符本身派生，不能用 Math.random()。
+  // 用随机数会让"同一份乐谱 + 同一个 seed"渲出不同的波形：实测两次渲染
+  // 逐样本最大差 −14.3dBFS、差异能量 −19.5dB，等于给所有 A/B 对比加了一层
+  // 随机噪声底，1–2dB 级别的优化效果根本无法复现。
+  const phaseSeed = Math.sin(note.start * 12.9898 + note.midi * 78.233) * 43758.5453;
+  const phaseBase = phaseSeed - Math.floor(phaseSeed);
   for (let u = 0; u < unison; u++) {
     for (let o = 0; o < oscs.length; o++) {
       const d = (detunes[o] || 0) + (unison > 1 ? (u - (unison - 1) / 2) * spread : 0);
       freqs.push({ f: f0 * Math.pow(2, d / 1200), type: oscs[o], side: u % 2 });
-      phases.push(Math.random());
+      // 黄金比步进：同一音符的多个振荡器相位均匀散开，避免同相叠加成脉冲
+      phases.push((phaseBase + freqs.length * 0.6180339887498949) % 1);
     }
   }
   const norm = 1 / Math.sqrt(freqs.length);
@@ -603,7 +610,10 @@ export function renderNote(ctx, note) {
   if (!zone) return;
   // zone.transpose：用别的乐器采样顶替时整体移调（低音提琴借大提琴低八度）
   const pickMidi = note.midi + (zone.transpose || 0);
-  const sample = lib.pick(zone.bank, pickMidi, note.vel != null ? note.vel : 0.7);
+  // def.calib：把该 bank 的录音电平拉到统一参考峰值（PERC_REF_PEAK）。
+  // 采样库的录音电平跨度 23dB（egtr/ebass 0dB、piano −0.2、glock −23.4、cbPizz −18.3），
+  // 不校准的话 pieces/gain 里写的"0.4"在不同乐器上根本不是同一个响度。
+  const sample = lib.pick(zone.bank, pickMidi, note.vel != null ? note.vel : 0.7, null, def.calib === true);
   if (sample) {
     renderSample(ctx.out, ctx.send, sr, total, sample, note, def, zone, 1);
   } else {
