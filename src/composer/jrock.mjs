@@ -26,7 +26,7 @@
  *
  * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
  */
-import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 
 const TEMPO = 168;
@@ -346,6 +346,7 @@ export function composeJrock(opt = {}) {
         barInSec: b,
         role,
         nextDeg: si + 1 < rawSegs.length ? rawSegs[si + 1].chord.deg : nextDeg,
+        scale: 'major',
       }),
     }));
     const c = segs[segs.length - 1].chord;
@@ -435,10 +436,22 @@ export function composeJrock(opt = {}) {
       // 那不是鼓手在打摇滚，是有人在轻轻敲。混音平衡交给 pieces.gain。
       for (const bt of kickOn) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.86 : 0.72, 0, { piece: 'kick' });
       add('drums', 38, t0 + beat, 0.1, hook ? 0.82 : 0.70, 0.04, { piece: 'snare' });
+      // M11：军鼓 ghost note。真实鼓手的"2、4 拍之间"不是空的——右手会带 2–4 下
+      // 极轻的军鼓（ghost），那是律动"活"的主要来源。只在主歌/预副歌加：
+      // 副歌的反拍已经由开镲+16 分踩镲填满，再加 ghost 会糊。
+      if (!hook) {
+        for (const gp of [0.75, 1.75, 2.75, 3.25]) {
+          if (r() < 0.5) {
+            add('drums', 38, t0 + gp * beat, 0.06, 0.10 + r() * 0.08, 0.06, { piece: 'snare' });
+          }
+        }
+      }
       if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.84 : 0.72, 0.04, { piece: 'snare' });
       else add('drums', 38, t0 + 2 * beat, 0.1, 0.76, 0.04, { piece: 'snare' });
 
-      const hatStep = hook ? 0.25 : 0.5;
+      // M09：16 分只在 120–190 BPM 用（见 theory.sixteenthsOk）。
+      // 原来写死 hook ? 0.25 : 0.5，等于"不管多快多慢，副歌都是 16 分"。
+      const hatStep = hook && sixteenthsOk(tempo) ? 0.25 : 0.5;
       const hatN = Math.round(4 / hatStep);
       for (let k = 0; k < hatN; k++) {
         const pos = k * hatStep;

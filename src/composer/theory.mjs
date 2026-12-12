@@ -227,8 +227,9 @@ export function triadOf(q) {
  * @param {{barInSec?:number, role?:string, nextDeg?:number|null}} ctx
  */
 export function colorChord(chord, ctx = {}) {
-  const { barInSec = 0, role = 'verse', nextDeg = null } = ctx;
-  const isChorus = role.startsWith('chorus');
+  const { barInSec = 0, role = 'verse', nextDeg = null, isLast = false, scale = 'major' } = ctx;
+  // trap 的副歌角色叫 hook / hook2 / hook3，和 pop 的 chorus 是一回事
+  const isChorus = role.startsWith('chorus') || role.startsWith('hook');
   const base = chord.q;
   const deg = chord.deg;
   let q = base;
@@ -239,11 +240,17 @@ export function colorChord(chord, ctx = {}) {
   if (base === 'maj' && nextDeg === 0 && (deg === 4 || deg === 6)) {
     q = 'dom7';                       // 属接主：属七，终止才立得住
   } else if (base === 'maj' && deg === 3) {
-    q = isChorus ? 'add9' : 'maj7';   // 下属：副歌加九（宽），主歌大七（浮）
+    // 下属：副歌加九（宽），主歌大七（浮）。
+    // **但大七只在自然大调里成立**：小调的大 IV 本身就是借用和弦
+    // （D 小调的 G B D），再叠七度会引入调外的 F#，实测把 orchestra 的
+    // 谱质心从 934 拉到 905、125Hz 带 +1.5pp —— 那不是"更丰富"，是染色错了。
+    q = (isChorus || scale !== 'major') ? 'add9' : 'maj7';
   } else if (base === 'maj' && deg === 0 && isChorus) {
     q = 'add9';                       // 副歌主和弦：加九
-  } else if (base === 'min' && barInSec > 0) {
-    q = 'min7';                       // iii / vi：小七，避免"练琴感"；段首保持干净
+  } else if (base === 'min' && barInSec > 0 && !isLast) {
+    // iii / vi：小七，避免"练琴感"；段首和段尾保持干净——
+    // 段尾的主和弦带七度会"悬着不落地"（实测 orchestra 的 C 段收在 i7，正格终止被削弱）
+    q = 'min7';
   }
   return { ...chord, q, color: q === base ? null : q };
 }
@@ -446,6 +453,23 @@ export function meterSpec(ts) {
     acc += g * beatQuarters;
   }
   return { ...m, barBeats, beatQuarters, accents };
+}
+
+/**
+ * 十六分音符在什么速度区间内"能听清"。
+ *
+ * 16 分 = 一拍的 1/4，时间 = 15000/tempo 毫秒：
+ *   168 BPM → 89ms（摇滚踩镲的常规密度，可用）
+ *   120 BPM → 125ms（偏松但可用）
+ *   190 BPM → 79ms（12.6 音/秒，开始糊成噪声）
+ *    96 BPM → 156ms（16 分听着像 8 分半，慢歌里显得急）
+ *
+ * 所以只有 **120–190 BPM** 这个区间用 16 分：更慢改用 8 分（慢歌别催），
+ * 更快也改用 8 分（再快就糊）。这不是感知阈值，是编曲惯例——
+ * 但它在代码里必须写成一条明确规则，否则"同一套模板套所有速度"的问题会一直在。
+ */
+export function sixteenthsOk(tempo) {
+  return tempo >= 120 && tempo <= 190;
 }
 
 /**

@@ -42,10 +42,13 @@ const QUAL_SUFFIX = {
   maj: '', min: '', dim: '°', aug: '+', min7: '7', maj7: 'maj7', dom7: '7',
   dim7: '°7', sus4: 'sus4', add9: 'add9', min9: '9', maj9: 'maj9',
 };
+const MAJOR_Q = new Set(['maj', 'dom7', 'maj7', 'add9', 'aug', 'sus4', 'maj9']);
 const romanOf = (h) => {
-  const base = ROMAN[h.deg] || String(h.deg);
-  if (h.q === 'dom7') return base + '7';
-  if (h.q === 'min7' && base === base.toUpperCase()) return base.toLowerCase() + '7';
+  let base = ROMAN[h.deg] || String(h.deg);
+  // 大小写跟着**实际和弦质量**走，不能只看调式：
+  // 小调里的 V 是借和声小调升起来的大三和弦，必须写 V 而不是 v。
+  if (MAJOR_Q.has(h.q)) base = base.toUpperCase().replace('°', '');
+  else base = base.toLowerCase().replace('°', '');
   return base + (QUAL_SUFFIX[h.q] ?? '');
 };
 const isColored = (q) => !['maj', 'min', 'dim', 'aug'].includes(q);

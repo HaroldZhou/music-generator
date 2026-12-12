@@ -20,7 +20,7 @@
  *
  * 和声：主歌卡农进行、副歌 4536251、过渡 1645（与流行曲共用同一套万能和弦）。
  */
-import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, pianyinOf, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, colorChord, pianyinOf, rng, clamp } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const TEMPO = 88;
@@ -89,6 +89,21 @@ export function composeTrap(opt = {}) {
       grid.push({ sec, b, barIdx: cursor + b, t0: (cursor + b) * bar, chord: c });
     });
     cursor += sec.bars;
+  }
+
+
+  // ── 和声色彩（M04）：与 jrock 同一套规则（theory.colorChord） ──
+  // 之前只有 jrock 上了色，其余三首色彩覆盖率 0%，`analyze_harmony` 一直报
+  // "和声偏学生作业"。规则是通用的：属接主升属七、IV 加九/大七、iii/vi 加小七。
+  for (let i = 0; i < grid.length; i++) {
+    const g = grid[i];
+    g.chord = colorChord(g.chord, {
+      barInSec: g.b,
+      role: g.sec.role || g.sec.name,
+      nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
+      isLast: g.b === g.sec.bars - 1,
+      scale: 'pentatonicYu',
+    });
   }
 
   // ── 主旋律：主歌箫（八度 4-5）、副歌古筝（八度 5-6），只换不叠 ──

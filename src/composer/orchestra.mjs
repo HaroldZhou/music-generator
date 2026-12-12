@@ -11,7 +11,7 @@
  *  - 力度沿全曲做 0.40→0.80 的渐强，句内再叠一层 hairpin；
  *  - A 段抽掉低音加倍与内声部叠层，让弱奏真的弱，C 段才显得强。
  */
-import { SCALES, PROGRESSIONS, degreeToMidi, chordNotes, rng, clamp } from './theory.mjs';
+import { SCALES, PROGRESSIONS, degreeToMidi, chordNotes, colorChord, rng, clamp } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
@@ -55,6 +55,47 @@ export function composeOrchestra(opt = {}) {
       });
     }
     cursor += sec.bars;
+  }
+
+  /* ── 段落终止式（M05） ──
+   *
+   * `epic` 走向是 i-III-VI-v 四个和弦循环，8 小节一段 → 每段最后一小节都落在
+   * prog[7 % 4] = prog[3] = v。于是三个段落全收在同一个和弦上，
+   * `analyze_harmony` 报"终止式只有 1 种，段落之间没有句读"。
+   *
+   * 三个段落的功能本来就不同，终止式也该不同：
+   *   A（弦乐陈述）→ VI：悬着，话没说完
+   *   B（加木管）  → V ：半终止，把听众推进 C
+   *   C（全奏）    → V → i：正格终止，全曲落地
+   * 注意小调的 V 必须用**大三和弦**（借和声小调的导音），小三和弦的 v 是"软属"，收不住。
+   */
+  const secStartBar = new Map();
+  {
+    let acc = 0;
+    for (const sec of SECTIONS) { secStartBar.set(sec.name, acc); acc += sec.bars; }
+  }
+  const setChord = (g, deg, q) => { g.deg = deg; g.q = q; g.root = degreeToMidi(keyMidi, scale, deg); };
+  for (const sec of SECTIONS) {
+    const s0 = secStartBar.get(sec.name);
+    const last = grid[s0 + sec.bars - 1];
+    if (!last) continue;
+    // A 收在 III（关系大调）：悬着不落地，和 B 的半终止、C 的正格终止形成三级递进。
+    // 原来想用 VI，但 A 的第 7 小节本来就是 VI，连着两个 VI。
+    if (sec.name === 'A') setChord(last, 3, 'maj');
+    else if (sec.name === 'B') setChord(last, 4, 'maj');
+    else if (sec.name === 'C') {
+      setChord(grid[s0 + sec.bars - 2], 4, 'maj');
+      setChord(last, 0, 'min');
+    }
+  }
+
+  /* ── 和声色彩（M04） ── */
+  for (const g of grid) {
+    g.q = colorChord({ deg: g.deg, q: g.q, root: g.root }, {
+      barInSec: g.b, role: g.sec.name === 'C' ? 'chorus' : 'verse',
+      nextDeg: null, isLast: g.b === g.sec.bars - 1,
+        scale: scaleName,
+    }).q;
   }
 
   // ── 旋律：4 小节一句，长音为主（弦乐连奏的表现力在长音上） ──

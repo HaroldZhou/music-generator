@@ -22,7 +22,7 @@
  *
  * 和声换成万能和弦：主歌卡农进行（1-5-6-3-4-1-4-5）、副歌 4536251、过渡 1645。
  */
-import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, rng } from './theory.mjs';
+import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, rng } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
@@ -61,6 +61,21 @@ export function composePop(opt = {}) {
     });
     cursor += sec.bars;
   }
+
+  // ── 和声色彩（M04）：与 jrock 同一套规则（theory.colorChord） ──
+  // 之前只有 jrock 上了色，其余三首色彩覆盖率 0%，`analyze_harmony` 一直报
+  // "和声偏学生作业"。规则是通用的：属接主升属七、IV 加九/大七、iii/vi 加小七。
+  for (let i = 0; i < grid.length; i++) {
+    const g = grid[i];
+    g.chord = colorChord(g.chord, {
+      barInSec: g.b,
+      role: g.sec.role || g.sec.name,
+      nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
+      isLast: g.b === g.sec.bars - 1,
+      scale: scaleName,
+    });
+  }
+
   const totalBars = cursor;
 
   // ── 主旋律：主歌中音长笛、副歌长笛（只换不叠） ──

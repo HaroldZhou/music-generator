@@ -237,7 +237,7 @@ MIDI 的拍号 meta（`0x58` 的四个字节分别是 分子/分母的幂/24/8�
 6/8、12/8 需要 `beatGroup`（大拍 = 3 个八分音符）。鼓、和声、乐句都要按大拍组织。
 这不是改参数，是加一层抽象——也是为什么 6/8 虽然收益最高却排在第一步之后。
 
-### 3.2 BPM 与 subdivision（❌ 纯缩放）
+### 3.2 BPM 与 subdivision（✅ v1.22）
 
 实测同一份 seed，168 vs 100 BPM：**按拍对齐后 3940/3940 个音符完全一致**，
 时长比 1.662 = 168/100。代码里没有任何 `if (tempo > X)` 分支。
@@ -245,8 +245,11 @@ MIDI 的拍号 meta（`0x58` 的四个字节分别是 分子/分母的幂/24/8�
 后果：16 分踩镲在 168 BPM 是 89ms（对），到 96 BPM 是 156ms（松），到 60 BPM 是 250ms
 （已经不是 16 分）——但引擎不会改 subdivision。慢歌套快歌模板就是"很慢的机关枪"。
 
-**规则**（待实现）：`subdivision = tempo > 140 ? 16分 : tempo > 100 ? 8分 : 4分`，
-鼓组的 hat/kick 落点表按 subdivision 生成而不是写死。
+**v1.22 已落地**：`theory.sixteenthsOk(tempo)` —— 16 分只在 **120–190 BPM** 用。
+更慢改用 8 分（慢歌别催），更快也改用 8 分（190 BPM 以上的 16 分超过 12 音/秒，会糊成噪声）。
+实测同一份 jrock 谱：168 BPM → 10.3 音/小节（16 分），96 BPM → 7.3 音/小节（8 分）。
+
+**还差的**：kick/snare 的落点表仍按 4 拍写死，只有踩镲的 subdivision 随速度变。
 
 ### 3.3 鼓组型与 fill（⚠ 部分）
 
@@ -338,18 +341,18 @@ v1.18 刚重写过，规则写得很细，这里只列验收口径（细节见 `
 |---|---|---|---|
 | 和声 | 走向库 7 条 | ✅ | `theory.UNIVERSAL` |
 | 和声 | 属→主升大三/属七 | ✅ | `realizeProgression` |
-| 和声 | 和弦色彩（7/9/add9） | ✅ v1.19（仅 jrock） | `theory.colorChord` |
-| 和声 | 段落终止式 | ✅ v1.19（仅 jrock） | `jrock.mjs` 段落终止式一节 |
+| 和声 | 和弦色彩（7/9/add9） | ✅ v1.22（四首） | `theory.colorChord` |
+| 和声 | 段落终止式 | ✅ v1.22（jrock + orchestra） | `jrock.mjs` / `orchestra.mjs` |
 | 和声 | 和声节奏变化 | ⚠ v1.21（仅副歌 turnaround） | `jrock.mjs` 的 `segs` |
 | 和声 | 转位 | ⚠ v1.21（仅副歌 IV） | `chordNotes(root,q,0,inv)` |
 | 和声 | 次级属 / 借用和弦 | ❌ | — |
 | 和声 | 转调 | ⚠ 1 种 | `SECTIONS[].mod` |
 | 节奏 | 拍号规格（九种） | ✅ v1.20 | `theory.METERS` / `meterSpec` |
 | 节奏 | 拍号接入生成链 | ❌ | 四个编曲器仍 `bar = beat * 4` |
-| 节奏 | BPM 影响 subdivision | ❌ | — |
+| 节奏 | BPM 影响 subdivision | ✅ v1.22 | `theory.sixteenthsOk` |
 | 节奏 | 鼓组型 | ⚠ 2 套 | `jrock.KICK` / `GTR` |
 | 节奏 | fill 库 | ⚠ 2 处 | `jrock.mjs` 段落末尾过门 |
-| 节奏 | ghost note | ⚠ 1 处 | 副歌反 16 分闭镲 |
+| 节奏 | ghost note | ⚠ 军鼓 + 踩镲 | 副歌反 16 分闭镲 / 主歌军鼓 ghost |
 | 低音 | 八分旋律线 + 接近音 | ✅ | `jrock.mjs` 低音层 |
 | 低音 | 跟底鼓起音 / 长音 / walking | ❌ | — |
 | 旋律 | 2 小节动机 + A/B + 六组变形 | ✅ v1.18 | `jrock.JR_MOTIFS` / `JR_PLANS` |
