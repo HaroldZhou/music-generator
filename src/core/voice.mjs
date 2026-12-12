@@ -461,14 +461,26 @@ function renderSubHit(out, sr, total, startSec, cfg, gainScale) {
 function renderSubLayer(out, sr, total, note, def, gainScale) {
   const cfg = def.layer;
   if (!cfg || cfg.type !== 'sub') return;
+  // M19（v1.26）：三层扩展，都是为了让"低频连续"而不是"低频更响"。
+  //
+  // octave：八度下移。原来 f0 严格等于 note.midi，所以 sub 只是"同一个音加厚"，
+  //   而贝斯本来就在 40–90Hz，加厚之后还是 40–90Hz——20–40Hz 依然只有底鼓的瞬态。
+  //   octave:-1 才真正补上"贝斯下面那一层"。
+  // minMidi：下移之后低于这个音高的音不加 sub。贝斯最低音 E1(28)=41Hz，
+  //   再下移一个八度是 20.5Hz，人耳几乎听不到、却会吃掉 3dB 以上的动态余量。
+  // tail：延音尾巴（秒）。八分音符的贝斯每个音只有 157ms，sub 跟着断，
+  //   听感仍是"一下一下"；给 0.1–0.15s 的尾巴让相邻音的低频接上。
+  if (cfg.minMidi != null && note.midi < cfg.minMidi) return;
+  const oct = cfg.octave || 0;
+  const tail = Math.max(0, cfg.tail || 0);
   const startSamp = Math.round(note.start * sr);
-  const durSamp = Math.round(note.dur * sr);
+  const durSamp = Math.round((note.dur + tail) * sr);
   const end = Math.min(total, startSamp + durSamp);
   if (startSamp >= total) return;
-  const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
+  const f0 = 440 * Math.pow(2, ((note.midi + oct * 12) - 69) / 12);
   const amp = cfg.gain * def.gain * gainScale * (note.vel != null ? note.vel : 0.7);
   const atk = Math.max(1, Math.round(0.008 * sr));
-  const rel = Math.max(1, Math.round(0.06 * sr));
+  const rel = Math.max(1, Math.round((tail > 0 ? 0.09 : 0.06) * sr));
   for (let k = startSamp; k < end; k++) {
     const i = k - startSamp;
     let env = 1;

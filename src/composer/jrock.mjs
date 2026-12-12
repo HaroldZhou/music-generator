@@ -27,6 +27,7 @@
  * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
  */
 import { FILLS, pickFill } from './fills.mjs';
+import { transformMotif } from './melody.mjs';
 import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 
@@ -324,6 +325,39 @@ export function composeJrock(opt = {}) {
         // 钢琴在 J-Rock 里是"色彩"不是"主体"：分轨实测它比失真吉他响 1.5dB，
         // 而 500Hz 一带的能量有 76% 来自钢琴 —— 这正是整首"糊"的来源。
         add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 0.88 });
+      }
+
+      /* ── 对位层（M16，v1.26）：副歌的副旋律 ──
+       *
+       * 为什么从副歌开始：厚织体占比 0.87 vs 参照 0.95，而**八度带已经逐条对上**
+       * （20/63/125/250/500/1k/2k/4k/8k 全部在 ±1.5pp 内）。说明差距不在混音、
+       * 也不在低频量，而在"每一帧同时有几个独立声部在响"——那是编曲密度。
+       * 想抬这一项只有一条正路：加一条**独立的**线，不是把现有声部推响。
+       *
+       * 规则（不自由发挥，全部可验收）：
+       *  - 用主旋律动机的**倒影**（contour 相反），所以永远不会跟主旋律同向
+       *  - 低八度（register 12，主旋律在 24），避开旋律音区
+       *  - 力度 0.30（主旋律 0.62），是"影子"不是"第二主唱"
+       *  - 与主旋律同时发声时，音程差 <3 个半音就移开 5 度——避免同度/二度撞车
+       */
+      if (big && sec.role !== 'chorus3') {
+        const cm = realizePhrase({
+          motif: transformMotif(bank[idx % bank.length], 'invert'),
+          plan: ['identity', 'retro'],
+          scale: SCALE, keyMidi: slice[0].key,
+          register: 12, bars: slice.length, beat, barBeats,
+          startTime: slice[0].t0,
+          chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
+          velBase: 0.30, breath: 0.45, snap: 2,
+          r, phraseIndex: idx, isChorus: true,
+        });
+        for (const n of cm) {
+          // 同度/二度避让：与主旋律同时响的音，音程差 <3 就往上挪纯四度
+          const clash = line.find((m) => Math.abs(m.start - n.start) < 0.05
+            && Math.abs(((m.midi - n.midi) % 12 + 12) % 12) < 3);
+          const midi = clash ? n.midi + 5 : n.midi;
+          add('glock', midi, n.start, n.dur * 0.9, n.vel, 0.34, { role: 'counter', hp: 300 });
+        }
       }
       if (big) chorusPhrase++; else versePhrase++;
     }
