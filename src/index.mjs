@@ -17,6 +17,7 @@ import { renderScore } from './core/renderer.mjs';
 import { encodeWav16 } from './core/wav.mjs';
 import { composePop } from './composer/pop.mjs';
 import { composeOrchestra } from './composer/orchestra.mjs';
+import { composeEmber } from './composer/ember.mjs';
 import { composeTrap } from './composer/trap.mjs';
 import { composeJrock } from './composer/jrock.mjs';
 
@@ -88,6 +89,12 @@ function main() {
   if (want('trap')) {
     console.log('\n[国风 Trap]');
     renderOne(composeTrap({ seed, tempo: 88 }), lib, 'trap');
+  }
+  if (want('ember')) {
+    console.log('\n[烬灯 · 6/8 抒情]');
+    const m = arg('meter', '6/8');
+    const t = parseInt(arg('tempo', '152'), 10);
+    renderOne(composeEmber({ seed, tempo: t, meter: m }), lib, `ember_${m.replace('/', '-')}_${t}`);
   }
   if (want('jrock')) {
     console.log('\n[日式轻摇滚]');
