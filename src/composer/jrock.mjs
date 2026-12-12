@@ -353,6 +353,10 @@ export function composeJrock(opt = {}) {
        *  - 力度 0.30（主旋律 0.62），是"影子"不是"第二主唱"
        *  - 与主旋律同时发声时，音程差 <3 个半音就移开 5 度——避免同度/二度撞车
        */
+      // v1.29：桥段**不加**对位。试过（register 24 / frag / vel 0.22），
+      // 27 个音符把桥段密度从 35.8 抬到 44.3 —— 那等于把 v1.14 特意撤鼓换来的
+      // "留白"又填回去了。桥段的功能是"最后一口气"，不是"再加一条线"。
+      // 这一项到此为止：副歌有一条对位，桥段和三声部明确不做。
       if (big && sec.role !== 'chorus3') {
         const cm = realizePhrase({
           motif: transformMotif(bank[idx % bank.length], 'invert'),
