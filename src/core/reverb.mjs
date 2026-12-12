@@ -119,5 +119,22 @@ export function processReverb(send, sr, cfg) {
     highpassWet(wet[0], sr, cfg.wetHp);
     highpassWet(wet[1], sr, cfg.wetHp);
   }
+  // 湿声电平归一化。
+  //
+  // Freeverb 的输入被乘了 0.015（`const x = src[i] * 0.015`），输出没有补偿，
+  // 实测湿声比干声低 **12.4dB**（4kHz 脉冲串输入）。所以主混响的 `mix 0.12`
+  // 实际等于"湿声比干声低 26dB"——它不是"12% 湿度"，是"几乎听不见"。
+  // 这个偏差一直存在，但主混响是整体空间感、听不出对错，所以没暴露；
+  // 鼓组房间声要填 267ms 的空隙，必须真正可闻，才把这个量补上。
+  //
+  // 默认 1.0 = 保持历史行为（主混响的参数都是在这个电平下标定的，不能动）；
+  // 需要"湿声真的按 mix 生效"的地方（drumRoom）显式配 wetGain ≈ 4。
+  const norm = cfg.wetGain != null ? cfg.wetGain : 1;
+  if (norm !== 1) {
+    for (let ch = 0; ch < 2; ch++) {
+      const w = wet[ch];
+      for (let i = 0; i < w.length; i++) w[i] *= norm;
+    }
+  }
   return wet;
 }

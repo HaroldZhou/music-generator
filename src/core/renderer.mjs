@@ -34,6 +34,25 @@ export function renderScore(score, opts) {
   const send = [new Float32Array(total), new Float32Array(total)];
   const ctx = { sr, total, lib: opts.library, out, send };
 
+  // 鼓组房间声（v1.15，O11 的第一块：给鼓单开一条总线）。
+  //
+  // 为什么需要：backlog §20.5 已确认"高频偏响 4.2dB + 占空比 78% vs 90% + 平坦度 10 倍"
+  // 是同一件事——**没有鼓组房间声**。主歌 8 分闭镲间隔 357ms，闭镲采样 90ms 就衰完，
+  // 中间 267ms 完全空白。真实鼓组录音里房间反射会在这段空隙留下尾巴，高频就连续了。
+  //
+  // 为什么必须是"单独一条短混响"，不能把鼓也送主混响：
+  // 主混响 RT60 1.2–3.2s、湿声只切 300Hz 以下，鼓送进去会变成两件坏事——
+  // 底鼓的低频尾巴叠成一团"轰"（没有音头），而 1.2s 的尾巴盖的是整小节、不是 267ms 的空隙，
+  // 听感是"糊"而不是"连"。鼓组房间声的特征是**短、亮、低电平**：RT60 ≈ 0.3s、高频保留、mix 15–20%。
+  //
+  // 干声不进任何处理：鼓的瞬态不能被软化，所以 drumBus 的干声原样加回主输出，
+  // 只有 drumSend 走房间混响。
+  const drumRoomCfg = mixCfg.drumRoom;
+  const useDrumRoom = drumRoomCfg && !raw;
+  const isDrum = (n) => INSTRUMENTS[n.inst] && INSTRUMENTS[n.inst].kind === 'drumkit';
+  const drumBus = useDrumRoom ? [new Float32Array(total), new Float32Array(total)] : null;
+  const drumSend = useDrumRoom ? [new Float32Array(total), new Float32Array(total)] : null;
+
   // sidechain：被让路的声部单独渲一条总线，之后按底鼓起音把它的电平压下去再合并。
   // 底鼓和贝斯的基频都在 70–120Hz，撞在一起就"发闷"；业界做法不是把贝斯整体调小
   // 或高通削薄（那会丢能量），而是在底鼓落下的瞬间让贝斯退 2–3dB，鼓一过立刻回来。
@@ -46,9 +65,10 @@ export function renderScore(score, opts) {
   const t0 = Date.now();
   for (const n of notes) {
     const isDucked = duckBus && n.inst === sc.target;
-    renderNote(isDucked
-      ? { sr, total, lib: opts.library, out: duckBus, send: duckSend }
-      : ctx, n);
+    let busCtx = ctx;
+    if (isDucked) busCtx = { sr, total, lib: opts.library, out: duckBus, send: duckSend };
+    else if (drumBus && isDrum(n)) busCtx = { sr, total, lib: opts.library, out: drumBus, send: drumSend };
+    renderNote(busCtx, n);
     done++;
     if (opts.onProgress && done % 200 === 0) {
       opts.onProgress(done / notes.length);
@@ -80,6 +100,20 @@ export function renderScore(score, opts) {
       out[1][i] += duckBus[1][i] * g;
       send[0][i] += duckSend[0][i] * g;
       send[1][i] += duckSend[1][i] * g;
+    }
+  }
+
+  // 鼓总线：干声原样回主输出，房间湿声单独一条
+  if (drumBus) {
+    for (let i = 0; i < total; i++) {
+      out[0][i] += drumBus[0][i];
+      out[1][i] += drumBus[1][i];
+    }
+    const roomWet = processReverb(drumSend, sr, drumRoomCfg);
+    const rg = drumRoomCfg.mix ?? 0.18;
+    for (let i = 0; i < total; i++) {
+      out[0][i] += roomWet[0][i] * rg;
+      out[1][i] += roomWet[1][i] * rg;
     }
   }
 

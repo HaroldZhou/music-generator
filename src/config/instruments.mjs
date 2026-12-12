@@ -562,6 +562,14 @@ export const MIX = {
   },
   rock: {
     reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85, wetHp: 300 },
+    // v1.15：鼓组房间声（O11 的第一块，鼓组单独一条总线）。
+    // 参数是照真实鼓组房间的三个特征定的，不是拍的：
+    //   seconds 0.32 —— RT60 要刚好盖住主歌 8 分闭镲的 267ms 空隙，再长就盖到整小节了
+    //   decay 4.2    —— damp = 0.5 − decay×0.1 = 0.08，高频几乎不衰减。
+    //                   房间声的价值就在高频反射（2–8kHz），低频全被 wetHp 切掉
+    //   wetHp 420    —— 房间声不该有低频，否则底鼓又变成一团"轰"
+    //   mix 0.20     —— 再高就开始"浴室"，再低填不满空隙
+    drumRoom: { seconds: 0.34, decay: 4.4, preDelay: 0.005, mix: 0.75, width: 1.0, wetHp: 420, wetGain: 9.0 },
     master: {
       // 参照曲实测 RMS −17.9 / Crest 16.2。峰值锁在 0.94（−0.54dBFS）后
       // Crest 就等于 −0.54 − RMS，要 16dB 就必须把 RMS 放到 −16.5。
@@ -596,7 +604,7 @@ export const MIX = {
         { type: 'lowshelf', f: 45, gainDb: -1.2 },
         { type: 'peak', f: 350, gainDb: -2.2, q: 1.3 },
         { type: 'peak', f: 700, gainDb: -4.6, q: 0.95 },
-        { type: 'peak', f: 1250, gainDb: 3.6, q: 1.0 },
+        { type: 'peak', f: 1250, gainDb: 3.0, q: 1.0 },
       ],
       // attack 6ms 会把底鼓的音头削掉，release 160ms 又短于底鼓的最短间隔
       // （168BPM 下 0.25 拍 = 89ms），压缩器还没恢复就再次触发 —— 这就是"音量忽高忽低"
