@@ -7,6 +7,24 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.24 是批 4：节奏与织体。** 四项（复合拍 / 过门库 / 贝斯跟底鼓 / 密度曲线），
+收获是**三个"表对了但内容不对"的问题**，全靠新指标才显形：
+
+1. **3/4 的贝斯越界。** 低音线写死 `for (k < 8)`（每小节 8 个八分音符），
+   在 3/4 里写到 3.5 拍，与下一小节撞成 **122 个重复起音**——听感是每小节头上
+   贝斯"嗡"一下。改成按 `barBeats` 生成后归零。**这类 bug 在 4/4 下永远测不出来。**
+2. **预副歌没有"蓄力"。** 57.5 vs 主歌 53.5，只差 7%。给预副歌也用 16 分踩镲
+   （原来只有副歌用）之后 65.8（+23%），副歌仍是 91.0。
+3. **`sixteenthsOk` 判的是 tempo 数字，不是十六分音符的时长。** 8/8@336 的 16 分是
+   89ms（和 4/4@168 完全一样），却被判"太快不许用"，副歌密度掉 8 音/小节。
+   改成按 `15000/tempo × unit/4` 判。
+
+新增两个工具：`tools/analyze_density.mjs`（段落密度 vs 目标区间 + 曲线形状）、
+`tools/check_fills.mjs`（段落交界过门覆盖），都已进 `npm test`。
+
+过门从两处 inline 挪进 `src/composer/fills.mjs`，坐标写成**相对小节末尾的负拍数**，
+所以换拍号不用重算——10 个段落交界现在都有过门（原来只有 5 处）。
+
 **v1.23 把拍号真正接进了生成链。** 此前"小节"在代码里恒等于 4 个四分音符：
 四个编曲器写 `bar = beat * 4`、`realizePhrase` 写 `totalBeats = bars * 4`、
 renderer 的段落自动化写 `(60/tempo)*4`、MIDI 硬写 4/4——`theory.mjs` 里的
@@ -305,6 +323,8 @@ tools/
   analyze_melody.mjs       旋律分析：逐句音域/轮廓/音程分布 + 轮廓相似度矩阵（v1.18 新增）
   analyze_harmony.mjs      和声分析：和声节奏/和弦词汇/色彩覆盖率/终止式（v1.19 新增）
   check_meter.mjs          拍号验收：五项自洽检查 + --grooves 打印九种拍号的律动（v1.23 新增）
+  analyze_density.mjs      密度曲线：逐段音符/小节 vs 目标区间 + 曲线形状（v1.24 新增）
+  check_fills.mjs          过门覆盖：每个段落交界是否有过门、是否落在小节内（v1.24 新增）
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
@@ -344,6 +364,8 @@ node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 分段
 node tools/analyze_melody.mjs out/jrock.score.json   # 旋律：逐句跨度/轮廓/重复度
 node tools/analyze_harmony.mjs out/jrock.score.json  # 和声：节奏/词汇/色彩/终止式
 node tools/check_meter.mjs --grooves                 # 九种拍号的派生律动表
+node tools/analyze_density.mjs out/jrock.score.json  # 密度曲线：逐段音符/小节
+node tools/check_fills.mjs out/jrock.score.json      # 过门覆盖
 node src/index.mjs jrock --seed 42 --meter 3/4       # 用 3/4 渲染一版（另存 jrock_3-4.wav）
 node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
 node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi

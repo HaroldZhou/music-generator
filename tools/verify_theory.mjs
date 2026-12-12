@@ -1,9 +1,10 @@
+import { FILLS, pickFill } from '../src/composer/fills.mjs';
 import {
   NOTE_NAMES, midiToName, nameToMidi, SCALES, CHORDS, PROGRESSIONS, degreeToMidi,
   chordNotes, chordBass, invertChord, harmonicFunction, triadQuality, chordAt,
   secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
   checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
-  METERS, meterSpec, grooveFromMeter, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
+  METERS, meterSpec, grooveFromMeter, sixteenthsOk, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
   GONG_OF, pianyinOf,
 } from '../src/composer/theory.mjs';
 let pass = 0, fail = 0; const issues = [];
@@ -119,6 +120,22 @@ ok(Object.keys(METERS).every((m) => {
   const all = [...g.kick, ...g.snare];
   return all.every((x) => x >= 0 && x < g.barBeats) && g.kick[0] === 0 && g.snare.length > 0;
 }), '每个拍号的律动落点都在小节内，且底鼓起于第 1 拍、至少有一记军鼓');
+// 十六分可用区间（v1.24 修正）：判据是 16 分的实际时长，不是 tempo 数字
+ok(sixteenthsOk(168), '4/4@168 可用 16 分（89ms）');
+ok(!sixteenthsOk(96), '4/4@96 不用 16 分（156ms 太松）');
+ok(!sixteenthsOk(200), '4/4@200 不用 16 分（75ms 太糊）');
+ok(sixteenthsOk(336, 8), '8/8@336 可用 16 分（89ms，和 4/4@168 一样）');
+ok(!sixteenthsOk(168, 8), '8/8@168 不用 16 分（179ms 太松）');
+// 过门库（v1.24 / M10）：坐标是"相对小节末尾的负拍数"，换拍号不该越界
+const ROLES = ['intro','verse','verse2','pre','pre2','chorus','chorus2','chorus3','inter','bridge','outro'];
+ok(ROLES.every((r) => pickFill(r, null) == null || FILLS[pickFill(r, null)]),
+  '每个段落角色都能取到一个存在的过门');
+ok(Object.values(FILLS).every((f) => f.every((x) => x.at < 0 && x.at > -2 && x.dur > 0 && x.vel > 0 && x.vel <= 1)),
+  '过门音符的 at 都在 (-2, 0)、力度在 (0,1]');
+ok(Object.keys(METERS).every((m) => {
+  const bb = meterSpec(m).barBeats;
+  return Object.values(FILLS).every((f) => f.every((x) => bb + x.at >= -1e-9));
+}), '所有拍号下过门都落得进小节（2/4 的 2 拍也能装下最长的 1.5 拍过门）');
 eq(rhythmPattern('tresillo'), [0,1.5,2,3.5], 'rhythm tresillo');
 for (const [n, p] of Object.entries(RHYTHM_PATTERNS)) { ok(p.every(x => x >= 0 && x < 4), 'rhythm range ' + n); ok(p.every((x,i) => i===0 || x > p[i-1]), 'rhythm sorted ' + n); }
 eq(gridPositions(2, 0.5), [0,0.5,1,1.5], 'grid'); eq(swingPositions([0,0.5,1], 0.1), [0,0.6,1], 'swing');

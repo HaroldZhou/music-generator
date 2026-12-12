@@ -45,6 +45,9 @@ function renderOne(score, lib, tag) {
     dynamics: score.dynamics, sidechain: score.sidechain,
     // harmony：逐小节的和弦网格（deg + 质量 + 色彩）。analyze_harmony 要读它。
     harmony: score.harmony || null,
+    // fills：过门记录（bar + 名称 + 段落角色）。check_fills 要读它，
+    // 否则"段落交界有没有过门"只能靠听。
+    fills: score.fills || null,
     sections: score.sections || [], notes: score.notes,
   }));
   const s = audio.stats;

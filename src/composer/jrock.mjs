@@ -26,6 +26,7 @@
  *
  * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
  */
+import { FILLS, pickFill } from './fills.mjs';
 import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 
@@ -197,6 +198,9 @@ export function composeJrock(opt = {}) {
   const meter = opt.meter || '4/4';
   const spec = meterSpec(meter);
   const barBeats = spec.barBeats;
+  // M08（v1.24）：复合拍（6/8、12/8）的"大拍"是附点四分，律动按大拍组织，
+  // 不是按四分音符。判据是拍单位 > 四分（spec.compound）。
+  const compound = spec.compound;
   // 内部网格一律以**四分音符**为单位（所有落点表都是这个单位，改单位会波及全部）。
   // 4/4：beat = 60/tempo。6/8：四分音符 = 两个八分音符，所以 beat 变成两倍。
   // 通式：bar = beats × (60/tempo)，beat = bar / barBeats。
@@ -205,6 +209,7 @@ export function composeJrock(opt = {}) {
   const groove = grooveFromMeter(meter);
   const r = rng(seed);
   const notes = [];
+  const fillLog = [];
   const add = (inst, midi, start, dur, vel, pan, extra) => {
     if (!Number.isFinite(midi) || midi < 0 || midi > 127) return;
     notes.push(Object.assign({ inst, midi: Math.round(midi), start, dur, vel, pan: pan || 0 }, extra || {}));
@@ -384,15 +389,23 @@ export function composeJrock(opt = {}) {
     /* 低音层：八分音符旋律线，句尾导音接近下一个根音 */
     if (!soloIntro) {
       const appr = approachBelow(nextChord.root - 12);
-      for (let k = 0; k < 8; k++) {
-        const acc = k === 0 ? 1.0 : k === 4 ? 0.92 : k === 7 ? 0.8 : 0.86;
+      // M12（v1.24）：低音线按**小节拍数**生成，不再写死 8 个八分音符。
+      // 原来 `for (k < 8)` 在 3/4 里会写到 3.5 拍——越过小节线，与下一小节的
+      // 0 / 0.5 拍撞成同一时刻的重复起音（实测 3/4 版有 122 个重复起音，
+      // 听感是每小节头上贝斯"嗡"一下）。
+      const bassSteps = [];
+      for (let p = 0; p < barBeats - 1e-9; p += 0.5) bassSteps.push(+p.toFixed(6));
+      const nBass = bassSteps.length;
+      for (let k = 0; k < nBass; k++) {
+        const isLast = k === nBass - 1;
+        const acc = k === 0 ? 1.0 : k === Math.round(nBass / 2) ? 0.92 : isLast ? 0.8 : 0.86;
         // 低音线从"和弦音由低到高"里取，转位因此自动生效（M02）：
         // inv=0 时 [0,4,7]−12 与原来的 root/third/fifth 完全一致；
         // inv=1 时最低音变成三音，整条线跟着上移到第一转位的位置。
-        const cc = chordAtBeat(k * 0.5);
+        const cc = chordAtBeat(bassSteps[k]);
         const tones = chordNotes(cc.root, cc.q, 0, cc.inv || 0).map((m) => m - 12);
-        const bassLine = [tones[0], tones[0], tones[2] ?? tones[0] + 7, tones[0] + 12,
-          tones[1] ?? tones[0] + 4, tones[2] ?? tones[0] + 7, tones[0], appr];
+        const pool = [tones[0], tones[0], tones[2] ?? tones[0] + 7, tones[0] + 12,
+          tones[1] ?? tones[0] + 4, tones[2] ?? tones[0] + 7, tones[0], tones[0] + 7];
         // 分轨实测 125–250Hz 只有 6.3%（参照 15.3%），贝斯中段是这一段的主要来源。
         // v1.11：gain 1.75 → 2.90。原来底鼓占全曲能量 77.5%、贝斯只有 6.4%（差 10.8dB），
         // 于是"每一拍的包络"完全由底鼓决定 —— 这才是段内 200ms 抖动 9.7dB 的根因。
@@ -400,7 +413,18 @@ export function composeJrock(opt = {}) {
         // cab 1500：贝斯顶上来之后谱质心从 268 冲到 328（参照 260）——
         // 这个采样 45% 的能量在 125–250、16.7% 在 500，把贝斯推响等于把中频一起推亮。
         // 低通到 1.5kHz 只留基频和前几个谐波，质心回到 282，500–1kHz 从 9.0% 降到 8.2%。
-        add('ebass', bassLine[k], t0 + k * beat * 0.5, beat * 0.44, (hook ? 0.8 : 0.7) * acc, 0,
+        // 最后一格换成导音，指向上方半音（下一小节的根音）——句尾的"推"
+        add('ebass', isLast ? appr : pool[k % pool.length], t0 + bassSteps[k] * beat, beat * 0.44,
+          (hook ? 0.8 : 0.7) * acc, 0, { art: 'long', gain: 2.90, cab: 1500 });
+      }
+      // M12：跟底鼓起音。副歌的底鼓有 0.75 / 3.25 两个十六分推点，原来贝斯不跟，
+      // 于是"鼓推一下、低频不动"。摇滚里这两下是低频的推进感来源，补上。
+      for (const bt of kickOn) {
+        if (bt >= barBeats - 1e-9) continue;
+        if (Math.abs(bt * 2 - Math.round(bt * 2)) < 1e-6) continue;  // 已在八分网格上
+        const cc = chordAtBeat(bt);
+        const root = chordNotes(cc.root, cc.q, 0, cc.inv || 0)[0] - 12;
+        add('ebass', root, t0 + bt * beat, beat * 0.22, (hook ? 0.8 : 0.7) * 0.9, 0,
           { art: 'long', gain: 2.90, cab: 1500 });
       }
     }
@@ -408,7 +432,9 @@ export function composeJrock(opt = {}) {
     /* 节奏层：强力和弦。主歌只用根音+五度（两个音），副歌才加八度——
        八度重复会把吉他推到钢琴旋律所在的音区，两个声部就糊在一起了。 */
     const open = hook || role === 'inter' || role === 'outro' || (role === 'intro' && !soloIntro);
-    const gtrTimes = soloIntro ? [0, 2] : gtrOn;
+    // M08：复合拍不用 4/4 的切分表（那张表是"四分音符上的切分"），
+    // 改成落在**大拍**上——6/8 一小节两下、12/8 四下，这才是 6/8 的扫弦。
+    const gtrTimes = soloIntro ? [0, 2] : compound ? groove.accents : gtrOn;
     for (const bt of gtrTimes) {
       if (bt >= barBeats - 1e-9) continue;   // 拍号短于 4/4 时，丢掉小节外的落点
       // 和声节奏变化时，吉他跟着当拍的和弦走（不是整小节一个根音）
@@ -475,11 +501,18 @@ export function composeJrock(opt = {}) {
 
       // M09：16 分只在 120–190 BPM 用（见 theory.sixteenthsOk）。
       // 原来写死 hook ? 0.25 : 0.5，等于"不管多快多慢，副歌都是 16 分"。
-      const hatStep = hook && sixteenthsOk(tempo) ? 0.25 : 0.5;
+      // M15（v1.24）：预副歌也用 16 分。原来只有副歌用 16 分，实测
+      // 预副歌 57.5 音/小节 vs 主歌 53.5 —— 只差 7%，"蓄力"根本没有发生。
+      // 预副歌的功能就是把密度推起来，16 分踩镲是最低成本的做法（不加乐器、不改配器表）。
+      const buildUp = hook || role === 'pre' || role === 'pre2';
+      const hatStep = buildUp && sixteenthsOk(tempo, spec.unit) ? 0.25 : 0.5;
       const hatN = Math.round(barBeats / hatStep);
       for (let k = 0; k < hatN; k++) {
         const pos = k * hatStep;
-        const onBeat = Math.abs(pos % 1) < 1e-6;
+        // 复合拍的重音在大拍（6/8 → 0 / 1.5），不是每个四分音符
+        const onBeat = compound
+          ? groove.accents.some((a) => Math.abs(pos - a) < 1e-6)
+          : Math.abs(pos % 1) < 1e-6;
         // v1.11：副歌正拍全部换开镲，主歌第 3 拍换开镲。
         // 分轨实测 >2kHz 的 200ms 极差 12.5dB（参照 7.4）—— 高频段只有踩镲一个瞬态源，
         // 闭镲采样 50ms 就衰完，两下之间整段是空的。开镲自然衰减 0.5s 以上，
@@ -530,6 +563,7 @@ export function composeJrock(opt = {}) {
         // 为什么只降 15% 而不是 30%：降 30% 时 4kHz 带从 0.5% 掉回 0.4%（参照 0.5）——
         // 反 16 分闭镲虽然只占 0.5% 能量，但它是 4k 的重要来源，压太狠会把"临场感"压掉。
         // 只作用于副歌（hook）：主歌的八分反拍是真正的八分音符，不是 ghost，不能一起降。
+        // ghost 只对副歌生效：预副歌的 16 分是"推进"不是"铺底"，压轻了反而没有推力
         const hatVel = useOpen ? 0.40 : onBeat ? 0.442 : hook ? 0.294 : 0.346;
         add('drums', 42, t0 + pos * beat, 0.05, hatVel, 0.26,
           { piece: useOpen ? 'openhat' : 'hat' });
@@ -568,15 +602,21 @@ export function composeJrock(opt = {}) {
       for (const m of chordNotes(c.root + 12, triadOf(c.q))) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200 });
     }
 
-    /* 段落末尾过门：桶鼓三连 */
-    if (b === sec.bars - 1 && (role === 'pre' || role === 'pre2' || role === 'inter')) {
-      for (let k = 0; k < 3; k++) {
-        add('drums', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.22, { piece: 'tomHigh' });
+    /* 段落末尾过门（M10）：表在 fills.mjs，坐标是"相对小节末尾的负拍数" */
+    if (b === sec.bars - 1) {
+      const nextRole = SECTIONS[SECTIONS.indexOf(sec) + 1]
+        ? SECTIONS[SECTIONS.indexOf(sec) + 1].role : null;
+      const fillName = pickFill(role, nextRole);
+      const fill = fillName ? FILLS[fillName] : null;
+      if (fill) {
+        for (const f of fill) {
+          const at = barBeats + f.at;
+          if (at < -1e-9) continue;   // 过门比小节长时丢掉越界部分（2/4 只有 2 拍）
+          add('drums', f.midi, t0 + at * beat, f.dur, f.vel, f.piece === 'kick' ? 0 : 0.22,
+            { piece: f.piece });
+        }
+        fillLog.push({ bar: grid.indexOf(grid[i]), name: fillName, role });
       }
-    }
-    if (b === sec.bars - 1 && hook) {
-      add('drums', 45, t0 + (barBeats - 1) * beat, 0.1, 0.5, 0.2, { piece: 'tomMid' });
-      add('drums', 47, t0 + (barBeats - 0.5) * beat, 0.1, 0.56, 0.24, { piece: 'tomHigh' });
     }
 
     /* 铺底层：只在副歌，长音托住高频 */
@@ -612,6 +652,7 @@ export function composeJrock(opt = {}) {
     // 拍号（v1.23）：barSec 由 beats × 60/tempo 决定，不再是 4×beat。
     // 落盘是为了让 renderer 的段落自动化、MIDI 的拍号 meta、verify 的检查都读同一处。
     meter, barBeats, barSec: bar,
+    fills: fillLog,
     // 和声网格落盘：验收工具（analyze_harmony）要读它，否则只能从音符反推和弦
     harmony: grid.map((g, i) => {
       const raw = g.segs || [{ at: 0, chord: g.chord }];

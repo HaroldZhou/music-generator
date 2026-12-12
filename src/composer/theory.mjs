@@ -452,7 +452,7 @@ export function meterSpec(ts) {
     accents.push(+acc.toFixed(6));
     acc += g * beatQuarters;
   }
-  return { ...m, barBeats, beatQuarters, accents };
+  return { ...m, barBeats, beatQuarters, accents, beatGroup: m.grouping[0] * beatQuarters, compound: beatQuarters > 1 };
 }
 
 /**
@@ -540,8 +540,14 @@ export function grooveFromMeter(ts) {
  * 更快也改用 8 分（再快就糊）。这不是感知阈值，是编曲惯例——
  * 但它在代码里必须写成一条明确规则，否则"同一套模板套所有速度"的问题会一直在。
  */
-export function sixteenthsOk(tempo) {
-  return tempo >= 120 && tempo <= 190;
+export function sixteenthsOk(tempo, unit = 4) {
+  // 判据必须是**十六分音符的实际时长**，不是 tempo 数字。
+  // v1.23 写的是 `tempo >= 120 && <= 190`，隐含假设"拍单位是四分音符"——
+  // 8/8@336 的十六分是 89ms（和 4/4@168 一样），却被判成"太快、不许用 16 分"，
+  // 于是 8/8 副歌的踩镲退回八分，密度掉 8 音/小节。
+  // 16 分时长 = 15/tempo × (unit/4) 秒 = 15000/tempo × (unit/4) 毫秒。
+  const ms = (15000 / tempo) * (unit / 4);
+  return ms >= 79 && ms <= 125;
 }
 
 /**
