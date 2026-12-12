@@ -214,6 +214,7 @@ export function composeJrock(opt = {}) {
   }
   const barsTotal = cursor;
 
+
   /* ── 段落终止式（v1.19） ──
    *
    * 为什么必须显式写：`spreadProgression` 只是把走向按小节循环铺开，
@@ -237,14 +238,35 @@ export function composeJrock(opt = {}) {
     if (list.length < 2) continue;
     const last = list[list.length - 1];
     if (isChorusRole(sec.role) && list.length >= 3) {
-      // 最后 3 小节做成 turnaround：IV → ii7 → V7 → I。
-      // 只改最后 2 小节的话会得到 "IV V V7 I"（第 6 小节本来就是 V），
-      // 连续两个属和弦是冗余的；把第 6 小节换成 ii7 才是标准的收尾。
-      list[list.length - 3].chord = chordOf(last.key, 1);   // ii7（小和弦，会自动加七）
-      list[list.length - 2].chord = chordOf(last.key, 4);   // V（后接 I 自动升属七）
-      last.chord = chordOf(last.key, 0);                    // I
+      // 最后 3 小节做成 turnaround：IV | ii7 → V7 | I。
+      //
+      // v1.21（M01）：倒数第 2 小节切成**两个和弦段**（ii7 占前 2 拍、V7 占后 2 拍）。
+      // 这是和声节奏的第一次变化——原来全曲恒定 1 和弦/小节，`analyze_harmony`
+      // 每次都报"全曲恒定，没有一次加密或拉长"。副歌最后两拍提前进属和弦，
+      // 是流行/摇滚最标准的"推进"手法，也是唯一不需要改全局循环结构的位置。
+      const key = last.key;
+      // 倒数第 3 小节用 vi：vi → ii7 → V7 → I 是一条完整的五度循环，
+      // 比放 IV 好（副歌第 5 小节本来就是 IV，再放 IV 会连着两个 IV）。
+      list[list.length - 3].chord = chordOf(key, 5);   // vi
+      const vBar = list[list.length - 2];
+      vBar.chord = chordOf(key, 4);                    // 主和弦记 V（上色后成 V7）
+      vBar.segs = [
+        { at: 0, chord: chordOf(key, 1) },             // ii7（前 2 拍）
+        { at: 2, chord: chordOf(key, 4) },             // V7（后 2 拍）
+      ];
+      last.chord = chordOf(key, 0);                    // I
     } else if (sec.role === 'pre' || sec.role === 'pre2' || sec.role === 'bridge') {
       last.chord = chordOf(last.key, 4);                    // 半终止
+    }
+  }
+
+  // v1.21（M02）：副歌的 IV 用**第一转位**（低音走三音而不是根音）。
+  // 原来低音永远弹根音/五度/八度，`chordBass(inversion)` 从来没被传过参数。
+  // 第一转位让副歌开头的低音落在大三度上，和声立刻"浮"起来，也顺手把
+  // "低音与根音一致率"从 100% 拉下来——那是 M02 的验收口径。
+  for (const g of grid) {
+    if (isChorusRole(g.sec.role) && g.chord.deg === 3 && !g.segs) {
+      g.chord = { ...g.chord, inv: 1 };
     }
   }
 
@@ -315,9 +337,24 @@ export function composeJrock(opt = {}) {
     // 4 个和弦循环 64 小节就是"听着平"的和声侧根因。这里按小节在段落里的位置
     // 给属七 / 主和弦加九 / 小和弦加七 / 下属大七（规则见 theory.colorChord）。
     const nextChord = grid[i + 1] ? grid[i + 1].chord : grid[i].chord;
-    const c = colorChord(grid[i].chord, {
-      barInSec: b, role, nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
-    });
+    const nextDeg = grid[i + 1] ? grid[i + 1].chord.deg : null;
+    // 和声节奏（M01）：一个小节可能有 1 段或 2 段和弦。没有 segs 就是 1 段。
+    const rawSegs = grid[i].segs || [{ at: 0, chord: grid[i].chord }];
+    const segs = rawSegs.map((sg, si) => ({
+      at: sg.at,
+      chord: colorChord(sg.chord, {
+        barInSec: b,
+        role,
+        nextDeg: si + 1 < rawSegs.length ? rawSegs[si + 1].chord.deg : nextDeg,
+      }),
+    }));
+    const c = segs[segs.length - 1].chord;
+    /** 取某一拍位置上的和弦（和声节奏变化时用） */
+    const chordAtBeat = (bt) => {
+      let cur = segs[0].chord;
+      for (const sg of segs) if (bt >= sg.at - 1e-9) cur = sg.chord;
+      return cur;
+    };
 
     // 前奏分三步进场：第 1–2 小节只有一把吉他给动机，第 3 小节进贝斯和开放和弦，
     // 第 4 小节才进鼓。原来贝斯+鼓+开放和弦全在第 3 小节一起砸进来，
@@ -333,17 +370,16 @@ export function composeJrock(opt = {}) {
 
     /* 低音层：八分音符旋律线，句尾导音接近下一个根音 */
     if (!soloIntro) {
-      const bassRoot = c.root - 12;
-      // 三音按和弦质量取（min7 → 3，add9/dom7/maj7 → 4）。原来写的是
-      // `c.q === 'min' ? 3 : 4`，一上色彩和弦就会把 sus4/min7 的三音算错。
-      const chordIvs = CHORDS[c.q] || CHORDS.maj;
-      const third = bassRoot + (chordIvs[1] ?? 4);
-      const fifth = bassRoot + 7;
-      const oct = bassRoot + 12;
       const appr = approachBelow(nextChord.root - 12);
-      const bassLine = [bassRoot, bassRoot, fifth, oct, third, fifth, bassRoot, appr];
       for (let k = 0; k < 8; k++) {
         const acc = k === 0 ? 1.0 : k === 4 ? 0.92 : k === 7 ? 0.8 : 0.86;
+        // 低音线从"和弦音由低到高"里取，转位因此自动生效（M02）：
+        // inv=0 时 [0,4,7]−12 与原来的 root/third/fifth 完全一致；
+        // inv=1 时最低音变成三音，整条线跟着上移到第一转位的位置。
+        const cc = chordAtBeat(k * 0.5);
+        const tones = chordNotes(cc.root, cc.q, 0, cc.inv || 0).map((m) => m - 12);
+        const bassLine = [tones[0], tones[0], tones[2] ?? tones[0] + 7, tones[0] + 12,
+          tones[1] ?? tones[0] + 4, tones[2] ?? tones[0] + 7, tones[0], appr];
         // 分轨实测 125–250Hz 只有 6.3%（参照 15.3%），贝斯中段是这一段的主要来源。
         // v1.11：gain 1.75 → 2.90。原来底鼓占全曲能量 77.5%、贝斯只有 6.4%（差 10.8dB），
         // 于是"每一拍的包络"完全由底鼓决定 —— 这才是段内 200ms 抖动 9.7dB 的根因。
@@ -358,11 +394,12 @@ export function composeJrock(opt = {}) {
 
     /* 节奏层：强力和弦。主歌只用根音+五度（两个音），副歌才加八度——
        八度重复会把吉他推到钢琴旋律所在的音区，两个声部就糊在一起了。 */
-    const gtrRoot = c.root;
-    const power = hook ? [gtrRoot, gtrRoot + 7, gtrRoot + 12] : [gtrRoot, gtrRoot + 7];
     const open = hook || role === 'inter' || role === 'outro' || (role === 'intro' && !soloIntro);
     const gtrTimes = soloIntro ? [0, 2] : gtrOn;
     for (const bt of gtrTimes) {
+      // 和声节奏变化时，吉他跟着当拍的和弦走（不是整小节一个根音）
+      const gtrRoot = chordAtBeat(bt).root;
+      const power = hook ? [gtrRoot, gtrRoot + 7, gtrRoot + 12] : [gtrRoot, gtrRoot + 7];
       const isDown = Math.abs(bt - Math.round(bt)) < 1e-6;
       const dur = soloIntro ? bar * 0.42 : open ? beat * (isDown ? 0.62 : 0.42) : beat * 0.16;
       // 过载之后谐波变多，同一力度下中频更顶；整体降一档让钢琴旋律还在前面
@@ -536,10 +573,20 @@ export function composeJrock(opt = {}) {
     name: 'jrock', mix: 'rock', tempo, keyMidi: KEY, scale: 'major',
     // 和声网格落盘：验收工具（analyze_harmony）要读它，否则只能从音符反推和弦
     harmony: grid.map((g, i) => {
-      const cc = colorChord(g.chord, {
-        barInSec: g.b, role: g.sec.role, nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
+      const raw = g.segs || [{ at: 0, chord: g.chord }];
+      const segs = raw.map((sg, si) => {
+        const cc = colorChord(sg.chord, {
+          barInSec: g.b, role: g.sec.role,
+          nextDeg: si + 1 < raw.length ? raw[si + 1].chord.deg
+            : grid[i + 1] ? grid[i + 1].chord.deg : null,
+        });
+        return { at: sg.at, deg: cc.deg, root: cc.root, q: cc.q, color: cc.color, inv: cc.inv || 0 };
       });
-      return { bar: i, role: g.sec.role, deg: cc.deg, q: cc.q, color: cc.color };
+      const last = segs[segs.length - 1];
+      return {
+        bar: i, role: g.sec.role, deg: last.deg, root: last.root, q: last.q, inv: last.inv,
+        segs: segs.length > 1 ? segs : null,
+      };
     }),
     bars: barsTotal, duration: barsTotal * bar + 2.5,
     // J-Rock 的鼓是直的，不要 swing（默认鼓规则会把反拍踩镲往后推）

@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风/日式轻摇滚音乐生成引擎（零依赖）",

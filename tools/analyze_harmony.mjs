@@ -54,8 +54,14 @@ const pad = (s, w) => String(s).padEnd(w);
 const pct = (a, b) => (b ? (a / b * 100).toFixed(0) : '0');
 
 /* ---------- 1. 和声节奏 ---------- */
-const byBar = new Map();
+// 一个小节可能有多个和弦段（segs），展开后才是真正的"和声节奏"
+const flat = [];
 for (const h of harmony) {
+  if (h.segs) for (const sg of h.segs) flat.push({ ...h, ...sg });
+  else flat.push(h);
+}
+const byBar = new Map();
+for (const h of flat) {
   if (!byBar.has(h.bar)) byBar.set(h.bar, []);
   byBar.get(h.bar).push(h);
 }
@@ -64,27 +70,31 @@ const perBar = bars.map((b) => byBar.get(b).length);
 const changes = perBar.filter((n) => n > 1).length;
 
 console.log(`\n${score.name || file}   ${bars.length} 小节   和声网格 ${harmony.length} 条   调式 ${scaleName}\n`);
-console.log(`和声节奏：${perBar[0].toFixed(0)} 和弦/小节` +
+const avgPerBar = flat.length / bars.length;
+console.log(`和声节奏：平均 ${avgPerBar.toFixed(2)} 和弦/小节，` +
   (changes === 0
-    ? `  ⚠ 全曲恒定，没有一次加密或拉长`
-    : `  平均 ${(harmony.length / bars.length).toFixed(2)}，${changes} 小节有变化`));
+    ? `⚠ 全曲恒定，没有一次加密或拉长`
+    : `${changes}/${bars.length} 小节切成 ${Math.max(...perBar)} 段`));
 
 /* ---------- 2. 和弦词汇 ---------- */
 const vocab = {};
-for (const h of harmony) vocab[h.q] = (vocab[h.q] || 0) + 1;
+for (const h of flat) vocab[h.q] = (vocab[h.q] || 0) + 1;
 const vocabRows = Object.entries(vocab).sort((a, b) => b[1] - a[1]);
-const colored = harmony.filter((h) => isColored(h.q)).length;
-console.log(`\n和弦词汇（共 ${harmony.length} 个和弦）`);
+const colored = flat.filter((h) => isColored(h.q)).length;
+console.log(`\n和弦词汇（共 ${flat.length} 个和弦）`);
 for (const [q, n] of vocabRows) {
-  console.log(`  ${pad(q, 8)}${String(n).padStart(4)}  ${pct(n, harmony.length).padStart(3)}%  ` +
-    '█'.repeat(Math.round(n / harmony.length * 40)));
+  console.log(`  ${pad(q, 8)}${String(n).padStart(4)}  ${pct(n, flat.length).padStart(3)}%  ` +
+    '█'.repeat(Math.round(n / flat.length * 40)));
 }
-console.log(`色彩覆盖率 ${pct(colored, harmony.length)}%（${colored}/${harmony.length}）` +
-  (colored / harmony.length < 0.25 ? '  ⚠ 低于 25%，和声偏"学生作业"' : ''));
+console.log(`色彩覆盖率 ${pct(colored, flat.length)}%（${colored}/${flat.length}）` +
+  (colored / flat.length < 0.25 ? '  ⚠ 低于 25%，和声偏"学生作业"' : ''));
+const inverted = flat.filter((h) => h.inv > 0).length;
+console.log(`转位 ${inverted} 处（${pct(inverted, flat.length)}%）` +
+  (inverted === 0 ? '  ⚠ 低音永远弹根音' : ''));
 
 /* ---------- 3. 逐段走向 ---------- */
 const byRole = new Map();
-for (const h of harmony) {
+for (const h of flat) {
   if (!byRole.has(h.role)) byRole.set(h.role, []);
   byRole.get(h.role).push(h);
 }
@@ -116,3 +126,31 @@ for (const [role, list] of byRole) {
 const cadKinds = Object.keys(cadStat).length;
 console.log(`\n终止式种类 ${cadKinds} 种` +
   (cadKinds <= 1 ? '  ⚠ 全曲只有一种收束方式，段落之间没有"句读"差别' : ''));
+
+/* ---------- 5. 低音与根音的关系（M02 的验收口径） ---------- */
+const bassInst = opt('bass', 'ebass');
+const bassNotes = (score.notes || []).filter((n) => n.inst === bassInst).sort((a, b) => a.start - b.start);
+if (bassNotes.length) {
+  const barSec = score.barSec || (60 / (score.tempo || 120)) * 4;
+  const beatSec = barSec / 4;
+  // 只看**每小节的第一个低音**。整条线里的五度/八度/导音会稀释这个指标
+  // （原来算全部音符时，根音只占 50%，但那是线型造成的，和转位无关）。
+  let root = 0, third = 0, other = 0;
+  for (const bar of bars) {
+    const hs = byBar.get(bar);
+    if (!hs || hs[0].root == null) continue;
+    const t0 = bar * barSec;
+    const first = bassNotes.find((n) => n.start >= t0 - 1e-6 && n.start < t0 + barSec);
+    if (!first) continue;
+    const iv = (((first.midi - hs[0].root) % 12) + 12) % 12;
+    if (iv === 0) root++;
+    else if (iv === 3 || iv === 4) third++;
+    else other++;
+  }
+  const tot = root + third + other || 1;
+  console.log(`\n低音（${bassInst}）每小节第一个音 vs 和弦根音`);
+  console.log(`  根音 ${pct(root, tot)}%   三音 ${pct(third, tot)}%   其它 ${pct(other, tot)}%   （共 ${tot} 小节）`);
+  console.log(root / tot > 0.97
+    ? '  ⚠ 每个小节都站在根音上——低音没有走转位'
+    : '  ✓ 有转位运动（副歌 IV 的第一转位）');
+}
