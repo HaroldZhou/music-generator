@@ -3,7 +3,7 @@ import {
   chordNotes, chordBass, invertChord, harmonicFunction, triadQuality, chordAt,
   secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
   checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
-  beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
+  METERS, meterSpec, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
   GONG_OF, pianyinOf,
 } from '../src/composer/theory.mjs';
 let pass = 0, fail = 0; const issues = [];
@@ -83,6 +83,25 @@ eq(checkVoiceLeading([[60,64],[48,55]], 60, 'major', { maxSpacing: 12 }).length,
 eq(parseMeter('4/4'), { beats: 4, unit: 4, barBeats: 4 }, 'meter 4/4');
 eq(parseMeter('6/8'), { beats: 6, unit: 8, barBeats: 3 }, 'meter 6/8');
 eq(beatSeconds(120), 0.5, 'beatSeconds'); eq(barSeconds('4/4', 120), 2, 'barSeconds');
+// 拍号三要素：小节长度 / 拍单位 / 重音分组。三者互相独立，必须分开测。
+eq(beatSeconds(120, 8), 0.25, 'beatSeconds 八分单位');
+eq(barSeconds('6/8', 120), 1.5, 'barSeconds 6/8');
+eq(meterSpec('4/4').accents, [0, 2], 'meterSpec 4/4 分组 2+2');
+eq(meterSpec('2/4').accents, [0, 1], 'meterSpec 2/4 分组 1+1');
+eq(meterSpec('3/4').accents, [0, 1, 2], 'meterSpec 3/4 分组 1+1+1');
+eq(meterSpec('6/8').accents, [0, 1.5], 'meterSpec 6/8 复合二拍');
+eq(meterSpec('8/8').accents, [0, 1.5, 3], 'meterSpec 8/8 3+3+2');
+eq(meterSpec('12/8').accents, [0, 1.5, 3, 4.5], 'meterSpec 12/8 四组三连');
+eq(meterSpec('8/16').accents, [0, 0.75, 1.5], 'meterSpec 8/16 3+3+2');
+eq(meterSpec('4/8').barBeats, 2, 'meterSpec 4/8 与 2/4 同长');
+eq(meterSpec('8/8').barBeats, 4, 'meterSpec 8/8 与 4/4 同长');
+eq(meterSpec('16/16').barBeats, 4, 'meterSpec 16/16 与 4/4 同长');
+ok(meterSpec('8/8').accents.length !== meterSpec('4/4').accents.length, '8/8 与 4/4 长度相同但分组不同');
+ok(Object.keys(METERS).every((m) => {
+  const s = meterSpec(m);
+  const sum = s.grouping.reduce((a, b) => a + b, 0);
+  return sum === s.beats && Math.abs(s.accents[s.accents.length - 1] + s.grouping[s.grouping.length - 1] * s.beatQuarters - s.barBeats) < 1e-9;
+}), '每个拍号的分组之和 = 拍数，且末组正好收在小节末尾');
 eq(rhythmPattern('tresillo'), [0,1.5,2,3.5], 'rhythm tresillo');
 for (const [n, p] of Object.entries(RHYTHM_PATTERNS)) { ok(p.every(x => x >= 0 && x < 4), 'rhythm range ' + n); ok(p.every((x,i) => i===0 || x > p[i-1]), 'rhythm sorted ' + n); }
 eq(gridPositions(2, 0.5), [0,0.5,1,1.5], 'grid'); eq(swingPositions([0,0.5,1], 0.1), [0,0.6,1], 'swing');

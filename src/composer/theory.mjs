@@ -393,12 +393,78 @@ export function parseMeter(ts) {
   return { beats, unit, barBeats: beats * 4 / unit };
 }
 
-export function beatSeconds(bpm) {
-  return 60 / bpm;
+/**
+ * 拍号规格表。
+ *
+ * 拍号混了三个**互相独立**的东西，必须拆开，否则设计一定错：
+ *
+ *  1. **小节总长**（barBeats，以四分音符计）——决定小节有多长。
+ *     4/4 与 8/8 与 16/16 都是 4；2/4 与 4/8 与 8/16 都是 2。
+ *  2. **拍的单位**（unit）——决定"一拍"多长，也决定 tempo 标的是谁。
+ *     同一首曲子写 4/4 还是 8/8，BPM 的物理含义完全不同（见 beatSeconds）。
+ *  3. **重音分组**（grouping）——决定律动骨架。这是拍号的灵魂。
+ *     4/4 是 2+2；8/8 如果是 2+2+2+2 就该写成 4/4，
+ *     写成 8/8 就是在声明**不对称分组**（3+3+2）。
+ *
+ * 换句话说：**同样的物理长度可以有完全不同的音乐含义**。
+ * 4/4 / 8/8 / 16/16 长度一样，但重音骨架和"一拍多长"都不同。
+ *
+ * grouping 以**拍单位**计；`meterSpec()` 会把它换算成四分音符坐标（accents），
+ * 这样能和现有的鼓组/和弦落点表直接对齐（那些表全是按四分音符写的）。
+ */
+export const METERS = {
+  '4/4': { beats: 4, unit: 4, grouping: [2, 2], feel: 'simple-quadruple' },
+  '2/4': { beats: 2, unit: 4, grouping: [1, 1], feel: 'simple-duple' },
+  '3/4': { beats: 3, unit: 4, grouping: [1, 1, 1], feel: 'simple-triple' },
+  '4/8': { beats: 4, unit: 8, grouping: [2, 2], feel: 'simple-quadruple-eighth' },
+  '6/8': { beats: 6, unit: 8, grouping: [3, 3], feel: 'compound-duple' },
+  '8/8': { beats: 8, unit: 8, grouping: [3, 3, 2], feel: 'asymmetric-tresillo' },
+  '12/8': { beats: 12, unit: 8, grouping: [3, 3, 3, 3], feel: 'compound-quadruple' },
+  '8/16': { beats: 8, unit: 16, grouping: [3, 3, 2], feel: 'asymmetric-16th' },
+  '16/16': { beats: 16, unit: 16, grouping: [3, 3, 3, 3, 4], feel: 'asymmetric-16th-complex' },
+};
+
+/**
+ * 拍号 → 生成层需要的参数。
+ *
+ * @param {string} ts 例如 '6/8'
+ * @returns {{beats:number, unit:number, grouping:number[], feel:string,
+ *            barBeats:number, beatQuarters:number, accents:number[]}}
+ *   barBeats      小节总长（以四分音符为单位，可直接和现有落点表比较）
+ *   beatQuarters  一拍等于几个四分音符（4/4 → 1，6/8 → 0.5，8/16 → 0.25）
+ *   accents       强拍落点，已换算到四分音符坐标（0 起）
+ */
+export function meterSpec(ts) {
+  const m = METERS[ts];
+  if (!m) throw new Error(`unsupported meter ${ts}（支持：${Object.keys(METERS).join(' ')}）`);
+  const barBeats = m.beats * 4 / m.unit;
+  const beatQuarters = 4 / m.unit;
+  const accents = [];
+  let acc = 0;
+  for (const g of m.grouping) {
+    accents.push(+acc.toFixed(6));
+    acc += g * beatQuarters;
+  }
+  return { ...m, barBeats, beatQuarters, accents };
+}
+
+/**
+ * 一拍多少秒。
+ *
+ * 关键：**bpm 指的是"拍单位"，不是四分音符**。
+ * 4/4 标 120 → 四分音符 0.5s，小节 2s；
+ * 8/8 标 120 → 八分音符 0.5s，小节 4s（听起来比 4/4 慢一倍）。
+ * 想让 8/8 和 4/4@120 同速，得标 240。
+ *
+ * @param {number} bpm
+ * @param {number} [unit=4] 拍单位的分母（4=四分，8=八分，16=十六分）
+ */
+export function beatSeconds(bpm, unit = 4) {
+  return (60 / bpm) * (4 / unit);
 }
 
 export function barSeconds(ts, bpm) {
-  return parseMeter(ts).barBeats * beatSeconds(bpm);
+  return parseMeter(ts).barBeats * (60 / bpm);
 }
 
 export function gridPositions(beats, step = 0.5) {
