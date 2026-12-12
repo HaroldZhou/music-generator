@@ -205,6 +205,7 @@ export function composeTrap(opt = {}) {
 
   return {
     name: 'trap', mix: 'wide', tempo, keyMidi: KEY, scale: 'pentatonicYu',
+    harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.chord.deg, q: g.chord.q })),
     bars: cursor, duration: cursor * bar + 3,
     sections: SECTIONS.map((s, i) => ({ name: s.name, bars: s.bars, startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) })),
     notes,

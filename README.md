@@ -7,6 +7,36 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.19 补的是和声层，并且把"作曲编曲"整块整理成了可执行的规范**（`docs/composition-craft.md`）。
+
+前十八个版本里，和声层只有一个 `realizeProgression`：产出 maj/min 两种三和弦，
+按小节循环铺开。`CHORDS` 表里明明有 min7/maj7/dom7/sus4/add9/min9/maj9 七种质量，
+**七种全是死代码**。新增 `tools/analyze_harmony.mjs` 之后第一次能量出来：
+
+| 指标 | v1.18 | v1.19 |
+|---|---|---|
+| 和弦词汇 | maj 38 / min 22（两种） | maj 23 / min7 16 / maj7 9 / add9 9 / dom7 4 / min 3 |
+| 色彩覆盖率 | **0%** | **59%** |
+| 副歌终止 | iii7 → vi7（悬置，全曲从不回主） | **V7 → I（正格终止）** |
+| 终止式种类 | 2 种 | 2 种，但副歌第一次真正"落地" |
+
+三处改动：
+
+1. **`theory.colorChord()`**：按"小节在段落里的位置"上色——属接主用 dom7、
+   副歌的 IV 用 add9、主歌的 IV 用 maj7、非段首的 iii/vi 用 min7。全部确定性。
+2. **段落终止式**：副歌最后 3 小节改成 `ii7 → V7 → I`（王道進行是循环、本身不回主），
+   预副歌/桥段停在 V（半终止）。要在旋律层之前改，否则旋律的强拍落音吸附不到新和弦。
+3. **`tools/analyze_harmony.mjs`**：和声节奏 / 和弦词汇 / 色彩覆盖率 / 终止式四件事。
+   一跑就暴露出 orchestra **三个段落全收在同一个和弦**（终止式只有 1 种），
+   而在此之前没有任何指标能发现这件事。
+
+混音侧无退化：抖动 7.9（参照 7.8）、占空比 91%（90）、Crest 14.8、Side/Mid −10.8、
+4k/8k 带 0.5/0.3（=参照）。
+
+`docs/composition-craft.md` 是这一轮的另一个产物：**七层决策模型 + 21 条规则的实现状态
+（8 条完整 / 5 条部分 / 8 条未实现）+ 每条的验收口径**。它按"工程规范"写，
+不按教科书写——写不出验收口径的规则不算规则。
+
 **v1.18 修的是旋律层——之前十四个版本一直在调编曲和混音，没人碰过旋律本身。**
 
 诊断先行（新增 `tools/analyze_melody.mjs`）：jrock 的 52 个有旋律小节里只有 **18 种**
@@ -243,6 +273,7 @@ tools/
   probe_hf.mjs             高频段（>2k）：电平/抖动/占空比，判断"偏响还是偏断"（v1.12 新增）
   probe_flat.mjs           分段平坦度：0.5–20k 每段单独算，区分"金属感"与"沙沙声"（v1.16 新增）
   analyze_melody.mjs       旋律分析：逐句音域/轮廓/音程分布 + 轮廓相似度矩阵（v1.18 新增）
+  analyze_harmony.mjs      和声分析：和声节奏/和弦词汇/色彩覆盖率/终止式（v1.19 新增）
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
@@ -280,6 +311,7 @@ node tools/probe_hf.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 高频�
 node tools/probe_cym.mjs samples/vcsl/cymbal/*.wav   # 镲片采样：质心/衰减
 node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 分段平坦度
 node tools/analyze_melody.mjs out/jrock.score.json   # 旋律：逐句跨度/轮廓/重复度
+node tools/analyze_harmony.mjs out/jrock.score.json  # 和声：节奏/词汇/色彩/终止式
 node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
 node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi
 ```

@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风/日式轻摇滚音乐生成引擎（零依赖）",
@@ -33,6 +33,7 @@
     "export:trap": "node tools/export_stems.mjs out/trap.score.json",
     "flat": "node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav",
     "melody": "node tools/analyze_melody.mjs out/jrock.score.json",
+    "harmony": "node tools/analyze_harmony.mjs out/jrock.score.json",
     "sub": "node tools/probe_sub.mjs out/jrock.wav out/refs/Emotions-Run-High.wav",
     "curve": "node tools/loudness_curve.mjs out/jrock.wav",
     "pulse": "node tools/pulse_dip.mjs out/jrock.wav --bpm 168",

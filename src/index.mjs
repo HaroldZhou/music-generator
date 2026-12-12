@@ -40,6 +40,8 @@ function renderOne(score, lib, tag) {
     // dynamics / sidechain 要落盘：验收工具（audit_genre）和分轨诊断都要读它，
     // 否则"段落动态差"只能在力度里找，而动态已经搬到增益曲线上了。
     dynamics: score.dynamics, sidechain: score.sidechain,
+    // harmony：逐小节的和弦网格（deg + 质量 + 色彩）。analyze_harmony 要读它。
+    harmony: score.harmony || null,
     sections: score.sections || [], notes: score.notes,
   }));
   const s = audio.stats;

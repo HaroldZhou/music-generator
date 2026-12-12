@@ -48,6 +48,7 @@ export function composeOrchestra(opt = {}) {
       const c = prog[barIdx % prog.length];
       grid.push({
         sec, b, barIdx, t0: barIdx * bar,
+        deg: c.deg,
         root: degreeToMidi(keyMidi, scale, c.deg),
         q: c.q,
         isLast: b === sec.bars - 1,
@@ -164,6 +165,7 @@ export function composeOrchestra(opt = {}) {
     name: 'orchestra',
     mix: 'orch',
     tempo, keyMidi, scale: scaleName,
+    harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.deg, q: g.q })),
     bars: totalBars,
     duration: totalBars * bar + 3.5,
     // 交响更需要收句：长音的句尾延长是配器层面的"呼吸"

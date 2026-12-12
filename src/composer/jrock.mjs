@@ -26,7 +26,7 @@
  *
  * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
  */
-import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 
 const TEMPO = 168;
@@ -214,6 +214,40 @@ export function composeJrock(opt = {}) {
   }
   const barsTotal = cursor;
 
+  /* ── 段落终止式（v1.19） ──
+   *
+   * 为什么必须显式写：`spreadProgression` 只是把走向按小节循环铺开，
+   * 段落的最后一小节永远是走向里的最后一个和弦——副歌是王道進行 IV-V-iii-vi，
+   * 于是**每一遍副歌都收在 vi，全曲没有一次落回主和弦**。
+   * 实测（analyze_harmony）：11 个段落只有 2 种终止（半终止 / 停在 vi），
+   * 没有正格终止、没有变格终止。段落之间因此没有"句读"，听着像一段接一段地念。
+   *
+   * 三条规则：
+   *  - 副歌：最后 2 小节改成 V7 → I。王道進行是循环，本身不回主；
+   *    最后一轮换成正格终止，副歌才真正"落地"，接下一段才有落差。
+   *  - 预副歌 / 桥段：最后一小节停在 V（半终止）。这两个段落的功能就是"吊着"，
+   *    半终止给的是"话没说完"，正好把听众推进副歌。
+   *  - 主歌：原本就收在 V，不动。
+   *
+   * 注意要在旋律层之前改：旋律的强拍落音要吸附到这些新和弦上。
+   */
+  const chordOf = (key, deg) => realizeProgression(key, SCALE, [deg])[0];
+  for (const sec of SECTIONS) {
+    const list = grid.filter((g) => g.sec === sec);
+    if (list.length < 2) continue;
+    const last = list[list.length - 1];
+    if (isChorusRole(sec.role) && list.length >= 3) {
+      // 最后 3 小节做成 turnaround：IV → ii7 → V7 → I。
+      // 只改最后 2 小节的话会得到 "IV V V7 I"（第 6 小节本来就是 V），
+      // 连续两个属和弦是冗余的；把第 6 小节换成 ii7 才是标准的收尾。
+      list[list.length - 3].chord = chordOf(last.key, 1);   // ii7（小和弦，会自动加七）
+      list[list.length - 2].chord = chordOf(last.key, 4);   // V（后接 I 自动升属七）
+      last.chord = chordOf(last.key, 0);                    // I
+    } else if (sec.role === 'pre' || sec.role === 'pre2' || sec.role === 'bridge') {
+      last.chord = chordOf(last.key, 4);                    // 半终止
+    }
+  }
+
   /* ── 旋律层：钢琴，主歌低八度、副歌高八度 ── */
   // 主歌和副歌各自计数：原来共用一个 phraseNo，`% 4` 会让主歌第 2 句和
   // 副歌第 2 句撞同一套变形（实测 3 对乐句逐音相同）。
@@ -272,12 +306,18 @@ export function composeJrock(opt = {}) {
   };
 
   for (let i = 0; i < grid.length; i++) {
-    const { sec, b, t0, chord: c } = grid[i];
+    const { sec, b, t0 } = grid[i];
     const role = sec.role;
     const hook = isChorusRole(role);
     const gtrOn = GTR[role] || GTR.verse;
     const kickOn = KICK[role] || KICK.verse;
-    const nextChord = grid[i + 1] ? grid[i + 1].chord : c;
+    // v1.19：和声色彩。realizeProgression 只会给 maj/min 两种三和弦，
+    // 4 个和弦循环 64 小节就是"听着平"的和声侧根因。这里按小节在段落里的位置
+    // 给属七 / 主和弦加九 / 小和弦加七 / 下属大七（规则见 theory.colorChord）。
+    const nextChord = grid[i + 1] ? grid[i + 1].chord : grid[i].chord;
+    const c = colorChord(grid[i].chord, {
+      barInSec: b, role, nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
+    });
 
     // 前奏分三步进场：第 1–2 小节只有一把吉他给动机，第 3 小节进贝斯和开放和弦，
     // 第 4 小节才进鼓。原来贝斯+鼓+开放和弦全在第 3 小节一起砸进来，
@@ -294,7 +334,10 @@ export function composeJrock(opt = {}) {
     /* 低音层：八分音符旋律线，句尾导音接近下一个根音 */
     if (!soloIntro) {
       const bassRoot = c.root - 12;
-      const third = bassRoot + (c.q === 'min' ? 3 : 4);
+      // 三音按和弦质量取（min7 → 3，add9/dom7/maj7 → 4）。原来写的是
+      // `c.q === 'min' ? 3 : 4`，一上色彩和弦就会把 sus4/min7 的三音算错。
+      const chordIvs = CHORDS[c.q] || CHORDS.maj;
+      const third = bassRoot + (chordIvs[1] ?? 4);
       const fifth = bassRoot + 7;
       const oct = bassRoot + 12;
       const appr = approachBelow(nextChord.root - 12);
@@ -445,7 +488,9 @@ export function composeJrock(opt = {}) {
       // 全曲能量占比 0.0% —— "最后一遍副歌加弦乐托起来"这个设计实际没发生。
       // hp 提到 200 是因为弦乐一进来就会占 500–1k（当前 7.4%，参照 4.8%），
       // 让它在 200Hz 以下给贝斯/底鼓让路。
-      for (const m of chordNotes(c.root + 12, c.q)) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200 });
+      // 弦乐用三和弦骨架：add9 在 +12 的八度上会多出 14 个半音，叠到弦乐本来
+      // 就高的音区会顶到 [36,100] 的上限。键盘负责色彩、弦乐负责厚度，这是常规配器。
+      for (const m of chordNotes(c.root + 12, triadOf(c.q))) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200 });
     }
 
     /* 段落末尾过门：桶鼓三连 */
@@ -489,6 +534,13 @@ export function composeJrock(opt = {}) {
 
   return {
     name: 'jrock', mix: 'rock', tempo, keyMidi: KEY, scale: 'major',
+    // 和声网格落盘：验收工具（analyze_harmony）要读它，否则只能从音符反推和弦
+    harmony: grid.map((g, i) => {
+      const cc = colorChord(g.chord, {
+        barInSec: g.b, role: g.sec.role, nextDeg: grid[i + 1] ? grid[i + 1].chord.deg : null,
+      });
+      return { bar: i, role: g.sec.role, deg: cc.deg, q: cc.q, color: cc.color };
+    }),
     bars: barsTotal, duration: barsTotal * bar + 2.5,
     // J-Rock 的鼓是直的，不要 swing（默认鼓规则会把反拍踩镲往后推）
     phrasing: { swing: 0 },

@@ -190,6 +190,65 @@ export function chordBass(rootMidi, quality, octave = 0, inversion = 0) {
   return rootMidi + ivs[inv] + octave * 12;
 }
 
+/**
+ * 三和弦骨架：把七/九/挂留和弦退回三和弦。
+ *
+ * 用途：给**音域受限**的声部（弦乐、铜管）用。add9 在 +12 的八度上会多出 14 个半音，
+ * 叠到弦乐本来就高的音区就会顶到上限；同一个和弦里"pad 用 add9、弦乐用三和弦"
+ * 是完全正常的配器做法（弦乐负责厚度，键盘负责色彩）。
+ */
+export function triadOf(q) {
+  if (q === 'sus4') return 'sus4';
+  if (q === 'min7' || q === 'min9') return 'min';
+  if (q === 'maj7' || q === 'maj9' || q === 'add9') return 'maj';
+  if (q === 'dom7') return 'maj';
+  if (q === 'dim7') return 'dim';
+  return q;
+}
+
+/**
+ * 和声色彩：按"小节在段落里的位置"给三和弦上色。
+ *
+ * 为什么需要：`realizeProgression` 只会产出 maj / min 两种质量，
+ * 而 CHORDS 表里明明有 min7 / maj7 / dom7 / sus4 / add9 / min9 / maj9 七种。
+ * 结果就是 4 个三和弦循环 64 小节 —— 这是"编曲听着平"的和声侧根因。
+ *
+ * 四条规则（都是流行/摇滚编曲的通行做法，不是拍脑袋）：
+ *  1. **属七**：属和弦接主和弦时用 dom7，终止感才立得住（三和弦的属→主是"软解决"）。
+ *  2. **主和弦加九**：副歌的主和弦用 add9 加宽。主歌保持干净——主歌要留空间给旋律。
+ *  3. **小和弦加七**：段内第 2、4 小节的小和弦用 min7，给中频一点"雾"，
+ *     避免 4 个三和弦听起来像练琴。
+ *  4. **下属大七**：主歌第 4 小节用 maj7，是日系流行最典型的"浮起来"处理。
+ *
+ * 全部**确定性**（同一位置永远同一结果）：随机上色会让同一份谱两次渲染不同，
+ * 而且没法用指标验收——这个项目在 v1.13 已经为"不可复现"付过一次代价。
+ *
+ * @param {{deg:number,q:string,root:number}} chord
+ * @param {{barInSec?:number, role?:string, nextDeg?:number|null}} ctx
+ */
+export function colorChord(chord, ctx = {}) {
+  const { barInSec = 0, role = 'verse', nextDeg = null } = ctx;
+  const isChorus = role.startsWith('chorus');
+  const base = chord.q;
+  const deg = chord.deg;
+  let q = base;
+
+  // 注意：规则必须对着**实际在用的走向**写。jrock 副歌是王道進行 IV-V-iii-vi
+  // （级数 3-4-2-5），整段没有主和弦——第一版把 add9 挂在"副歌主和弦"上，
+  // 结果一次都没触发（实测 64 小节里 add9 = 0）。
+  if (base === 'maj' && nextDeg === 0 && (deg === 4 || deg === 6)) {
+    q = 'dom7';                       // 属接主：属七，终止才立得住
+  } else if (base === 'maj' && deg === 3) {
+    q = isChorus ? 'add9' : 'maj7';   // 下属：副歌加九（宽），主歌大七（浮）
+  } else if (base === 'maj' && deg === 0 && isChorus) {
+    q = 'add9';                       // 副歌主和弦：加九
+  } else if (base === 'min' && barInSec > 0) {
+    q = 'min7';                       // iii / vi：小七，避免"练琴感"；段首保持干净
+  }
+  return { ...chord, q, color: q === base ? null : q };
+}
+
+
 /** 通用转位：把最低 n 个音移高八度。 */
 export function invertChord(notes, n = 1) {
   const out = notes.slice().sort((a, b) => a - b);

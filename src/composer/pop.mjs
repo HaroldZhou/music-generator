@@ -176,6 +176,9 @@ export function composePop(opt = {}) {
 
   return {
     name: 'pop', mix: 'pop', tempo, keyMidi, scale: scaleName,
+    // 和声网格落盘（analyze_harmony 读它）。pop 还没有和声色彩，这里如实记录，
+    // 工具会报"色彩覆盖率 0%"——那正是它该报的。
+    harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.chord.deg, q: g.chord.q })),
     bars: totalBars, duration: totalBars * bar + 2.5,
     // 句尾延长 6%：流行曲的乐句需要"收"，否则每个乐句都被切平
     phrasing: { rubato: 0.06 },
