@@ -130,7 +130,7 @@ export function composeEmber(opt = {}) {
         hiOffset: big ? (sec.role === 'chorus3' ? 14 : 12) : 11,
         r, phraseIndex: idx, isChorus: big,
       });
-      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.08, { role: 'melody', hp: 180, gain: 0.92 });
+      for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.08, { role: 'melody', hp: 180, gain: 2.30 });
 
       // 对位：副歌用倒影、低八度、力度 0.28（和 jrock 同一套规则）
       if (big && sec.role !== 'chorus3') {
@@ -185,7 +185,7 @@ export function composeEmber(opt = {}) {
         const last = k === steps.length - 1;
         const acc = k === 0 ? 1.0 : k === 3 ? 0.92 : last ? 0.82 : 0.88;
         add('ebass', last ? appr : pool[k % pool.length], t0 + steps[k] * beat, beat * 0.46,
-          (hook ? 0.78 : 0.68) * acc, 0, { art: 'long', gain: 3.4, cab: 1600 });
+          (hook ? 0.78 : 0.68) * acc, 0, { art: 'long', gain: 1.45, cab: 1600 });
       }
     }
 
@@ -196,14 +196,23 @@ export function composeEmber(opt = {}) {
         comp[0] + 12, comp[2] ?? comp[0] + 7, comp[1] ?? comp[0] + 4];
       for (let k = 0; k < pat.length; k++) {
         add('piano', pat[k], t0 + k * 0.5 * beat, beat * 0.42, (hook ? 0.34 : 0.28) * (k === 0 ? 1.1 : 0.9), 0.18,
-          { hp: 150, gain: 0.72 });
+          { hp: 150, gain: 1.55 });
       }
     }
 
-    /* 鼓：6/8 底鼓在 0/1.5、军鼓在 1.5，踩镲走八分 */
+    /* 鼓：6/8 底鼓在 0/1.5、军鼓在 1.5，踩镲走八分
+     *
+     * v1.31 修配平事故：第一版把贝斯 gain 从 2.6 加到 3.4（为了补 20Hz 带），
+     * 结果贝斯 −13.5dB、钢琴 −25.5dB —— **贝斯比旋律响 12dB，成了主奏乐器**。
+     * 这是"按频段指标调音"的典型错误：为了补一个八度带，破坏了乐器之间的电平关系。
+     * 现在的顺序（每件乐器的 RMS）：piano −19.1 > ebass −20.2 > snare −25.4 > pad/strings −32。
+     * 底鼓 −10.6 仍然偏响，原因是鼓的音量由 `instruments.mjs` 的 piece.gain 决定、
+     * 不吃 note.vel（vel 只选力度层），而那个 gain 是全局共享的、jrock 也用它。
+     * 要单独压这一首的底鼓，需要"每首曲子可覆盖 piece.gain"——目前没有这个机制。
+     */
     if (drumsIn) {
-      for (const bt of groove.kick) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.8 : 0.66, 0, { piece: 'kick' });
-      for (const bt of groove.snare) add('drums', 38, t0 + bt * beat, 0.1, hook ? 0.76 : 0.64, 0.04, { piece: 'snare' });
+      for (const bt of groove.kick) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.34 : 0.28, 0, { piece: 'kick' });
+      for (const bt of groove.snare) add('drums', 38, t0 + bt * beat, 0.1, hook ? 0.86 : 0.74, 0.04, { piece: 'snare' });
       const hatStep = 0.5;
       for (let k = 0; k * hatStep < barBeats - 1e-9; k++) {
         const pos = k * hatStep;
@@ -217,13 +226,13 @@ export function composeEmber(opt = {}) {
     /* 弦乐：副歌长音铺底（6/8 一小节一个和弦） */
     if (hook) {
       for (const m of chordNotes(c.root + 12, c.q)) {
-        add('strings', m + 12, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 0.9 });
+        add('strings', m + 12, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 3.2 });
       }
     }
     /* 垫底：副歌与桥段 */
     if (hook || role === 'bridge') {
       for (const m of chordNotes(c.root + 12, c.q)) {
-        add('pad', m, t0, bar * 0.96, 0.36, 0.45, { art: 'long', gain: 0.6, hp: 260 });
+        add('pad', m, t0, bar * 0.96, 0.36, 0.45, { art: 'long', gain: 0.42, hp: 260 });
       }
     }
 
