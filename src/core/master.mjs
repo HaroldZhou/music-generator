@@ -27,6 +27,86 @@ function highpass(ch, sr, fc) {
 }
 
 /**
+ * RBJ Audio EQ Cookbook 通用双二阶（biquad）。
+ *
+ * 为什么总线需要 EQ：整条链原来只有 28Hz 一阶高通 + 逐音符低切，没有任何 peaking/shelf。
+ * 也就是说"底鼓的顶、军鼓的箱音、吉他的鼻音、主奏的临场感"这些真实混音里 80% 的工作
+ * 一个都没做——全靠"选采样 + 摆位 + 低切"回避冲突，不是主动塑形。
+ * 实测 jrock 250Hz 7.6%（参照 4.6%）、500Hz 7.9%（4.8%）、1kHz 2.1%（3.6%）：
+ * 中低频堆住、中频凹，合起来就是"糊且不立体"。
+ *
+ * 为什么自己写而不是装库：voice.mjs 已经有同一套 RBJ 公式的 hp/lp，
+ * 这里补齐 peak/lowshelf/highshelf 三个 type 即可复用同样的系数推导，零依赖。
+ *
+ * @param {'peak'|'lowshelf'|'highshelf'} type
+ * @param {number} fc 中心/转折频率
+ * @param {number} sr 采样率
+ * @param {number} gainDb 增益（peak 用 Q 控带宽，shelf 用 S=1）
+ * @param {number} q Q 值，peak 才有意义
+ */
+function biquadCoeffs(type, fc, sr, gainDb, q = 0.7071) {
+  const A = Math.pow(10, gainDb / 40);
+  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
+  const cw = Math.cos(w0);
+  const sw = Math.sin(w0);
+  const alpha = sw / (2 * q);
+  let b0, b1, b2, a0, a1, a2;
+
+  if (type === 'peak') {
+    b0 = 1 + alpha * A;
+    b1 = -2 * cw;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cw;
+    a2 = 1 - alpha / A;
+  } else if (type === 'lowshelf') {
+    const tsa = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) - (A - 1) * cw + tsa);
+    b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+    b2 = A * ((A + 1) - (A - 1) * cw - tsa);
+    a0 = (A + 1) + (A - 1) * cw + tsa;
+    a1 = -2 * ((A - 1) + (A + 1) * cw);
+    a2 = (A + 1) + (A - 1) * cw - tsa;
+  } else {
+    const tsa = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) + (A - 1) * cw + tsa);
+    b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+    b2 = A * ((A + 1) + (A - 1) * cw - tsa);
+    a0 = (A + 1) - (A - 1) * cw + tsa;
+    a1 = 2 * ((A - 1) - (A + 1) * cw);
+    a2 = (A + 1) - (A - 1) * cw - tsa;
+  }
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}
+
+/** 原地应用一个 biquad（Direct Form I，左右声道各自独立的延迟线） */
+function applyBiquad(ch, c) {
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < ch.length; i++) {
+    const x = ch[i];
+    const y = c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+    x2 = x1; x1 = x;
+    y2 = y1; y1 = y;
+    ch[i] = y;
+  }
+}
+
+/**
+ * 总线 EQ 链。配置形如：
+ *   eq: [{ type: 'peak', f: 400, gainDb: -2.5, q: 0.9 }, ...]
+ * 不配就完全跳过（向后兼容，其它曲风不受影响）。
+ */
+function applyEq(L, R, sr, eq) {
+  if (!eq || !eq.length) return;
+  for (const band of eq) {
+    if (!band || !band.gainDb) continue;
+    const c = biquadCoeffs(band.type || 'peak', band.f, sr, band.gainDb, band.q);
+    applyBiquad(L, c);
+    applyBiquad(R, c);
+  }
+}
+
+/**
  * 立体声联动压缩（feed-forward，峰值检测 + 软拐点）。
  * 立体声联动是硬要求：左右独立压缩会把居中声部推到一边，声像会晃。
  */
@@ -154,6 +234,11 @@ export function master(buf, sr, cfg = {}) {
   const [L, R] = buf;
   highpass(L, sr, 28);
   highpass(R, sr, 28);
+
+  // 0. 总线 EQ（塑形）。放在压缩之前是混音惯例：压缩器该看到"最终想留下的频谱"，
+  // 否则被削掉的中低频会在压缩器里白白触发增益衰减。
+  // 只有配了 eq 的曲风才走这一步，其它曲风行为与 v1.13 完全一致。
+  applyEq(L, R, sr, cfg.eq);
 
   // 1. 轻压缩（配置里没有 compress 就跳过，保持向后兼容）
   let maxGr = 0;

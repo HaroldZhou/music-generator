@@ -40,9 +40,39 @@ class Allpass {
 }
 
 /**
+ * 湿声高通（RBJ 二阶，Butterworth Q）。
+ *
+ * 为什么湿声要单独低切：混响总线是全频段送进去的，而 Freeverb 的低频尾音特别长
+ * （梳状滤波器的低频反馈衰得慢）。不切的话，底鼓/贝斯在 60–120Hz 的混响尾巴会叠在一起，
+ * 低频变成一团没有音头的"轰"，同时把声部前后关系糊掉。
+ * 真实混音里混响发送几乎都带 200–400Hz 高通，就是这个原因。
+ *
+ * 注意只切**湿声**，干声一点不动——所以这不是"整体变薄"，是"低频不再有尾巴"。
+ */
+function highpassWet(ch, sr, fc) {
+  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
+  const cw = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * 0.7071);
+  const a0 = 1 + alpha;
+  const b0 = (1 + cw) * 0.5 / a0;
+  const b1 = -(1 + cw) / a0;
+  const b2 = (1 + cw) * 0.5 / a0;
+  const a1 = -2 * cw / a0;
+  const a2 = (1 - alpha) / a0;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < ch.length; i++) {
+    const x = ch[i];
+    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x;
+    y2 = y1; y1 = y;
+    ch[i] = y;
+  }
+}
+
+/**
  * @param {Float32Array[]} send 立体声发送总线（原地处理，返回湿声）
  * @param {number} sr
- * @param {{seconds:number, decay:number, mix:number, width:number}} cfg
+ * @param {{seconds:number, decay:number, mix:number, width:number, preDelay?:number, wetHp?:number}} cfg
  */
 export function processReverb(send, sr, cfg) {
   const scale = sr / 44100;
@@ -83,6 +113,11 @@ export function processReverb(send, sr, cfg) {
     const l = wet[0][i], r = wet[1][i];
     wet[0][i] = l * w + r * (1 - w) * 0.5;
     wet[1][i] = r * w + l * (1 - w) * 0.5;
+  }
+  // 湿声低切：只切尾巴，不动干声
+  if (cfg.wetHp) {
+    highpassWet(wet[0], sr, cfg.wetHp);
+    highpassWet(wet[1], sr, cfg.wetHp);
   }
   return wet;
 }

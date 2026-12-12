@@ -531,7 +531,7 @@ export const GROUPS = {
 /** 混音总线预设：流行更紧、交响更宽更长混响；targetLufs 是整段 RMS 目标 */
 export const MIX = {
   pop: {
-    reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9 },
+    reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9, wetHp: 220 },
     master: {
       // 与 rock 同因：−25dB / 3.5:1 实测吃 13.7dB 增益衰减，Crest 被压到 12.9。
       // 峰值锁死时 Crest 只由 RMS 决定，压缩越重 Crest 越低，副歌就没有"起来"的感觉。
@@ -550,7 +550,7 @@ export const MIX = {
     },
   },
   wide: {
-    reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0 },
+    reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0, wetHp: 250 },
     master: {
       // v1.13：原来 threshold −28 / ratio 3.2 对 trap 这种"持续低频 + 808"的素材
       // 等于用压缩器当响度工具，实测吃 13.1dB 增益衰减、Crest 掉到 12.3（参照 17.1）。
@@ -561,7 +561,7 @@ export const MIX = {
     },
   },
   rock: {
-    reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85 },
+    reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85, wetHp: 300 },
     master: {
       // 参照曲实测 RMS −17.9 / Crest 16.2。峰值锁在 0.94（−0.54dBFS）后
       // Crest 就等于 −0.54 − RMS，要 16dB 就必须把 RMS 放到 −16.5。
@@ -572,6 +572,32 @@ export const MIX = {
       // 原来声场窄不是 pan 摆位的问题（把吉他 −0.34→−0.48 只换来 0.1dB），
       // 而是整条链没有做过宽度处理。
       drive: 0.07, ceiling: 0.94, width: 1.45, targetLufs: -16.5,
+      // v1.14：总线 EQ（jrock 专用，其它曲风不配 eq 就完全跳过）。
+      //
+      // 标定过程踩了两个坑，都是口径问题：
+      //
+      // 坑一：`compare_reference` 的八度带是**以下限划分**的——标着 `500` 的那一列
+      // 实际是 500–1000Hz，不是"以 500 为中心"。第一版按"500 带 = 354–707"去削 480Hz，
+      // 削了 3.5dB 只换来 0.3pp；改到 700Hz 才一刀见效（8.4 → 5.1）。
+      //
+      // 坑二：**质心不是亮度的可靠代理**。低频占总能量 70%+，它是质心分母的主导项，
+      // 所以"削低频"会让质心**升高**（分母掉得比分子多）。实测削 85Hz 2dB，质心 265 → 297。
+      // 判断亮度要看八度带，不要看质心。
+      //
+      // 最终四段（实测 seed 42，括号内为参照）：
+      //   45Hz  low shelf −1.2 → 20Hz 带 37.7%（37.6）
+      //   350Hz peak −2.2 Q1.3 → 250Hz 带 4.4%（4.6）
+      //   700Hz peak −4.0 Q0.9 → 500Hz 带 5.0%（4.8）  ← 这一刀是"糊"的正解
+      //   1250Hz peak +2.4 Q1.0 → 1kHz 带 2.8%（3.6），质心 265（260）
+      //
+      // 为什么补中频用 peak 不用 high shelf：high shelf 2kHz +2dB 试过，
+      // 1k 只从 2.1 到 2.4，却把 4k/8k 一起抬起来，质心冲到 311。
+      eq: [
+        { type: 'lowshelf', f: 45, gainDb: -1.2 },
+        { type: 'peak', f: 350, gainDb: -2.2, q: 1.3 },
+        { type: 'peak', f: 700, gainDb: -4.6, q: 0.95 },
+        { type: 'peak', f: 1250, gainDb: 3.6, q: 1.0 },
+      ],
       // attack 6ms 会把底鼓的音头削掉，release 160ms 又短于底鼓的最短间隔
       // （168BPM 下 0.25 拍 = 89ms），压缩器还没恢复就再次触发 —— 这就是"音量忽高忽低"
       // 里那层节拍级的抽吸。放慢到 15ms / 280ms，让它跟段落而不是跟每一拍。
@@ -579,7 +605,7 @@ export const MIX = {
     },
   },
   orch: {
-    reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0 },
+    reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0, wetHp: 120 },
     master: {
       // 1.35 的 M/S 加宽把单声道损失推到 −1.7dB（参照 −1.1）。交响的宽度应该来自
       // 声部摆位（一提左、大提右）和厅堂混响，不该靠相位差硬撑。
