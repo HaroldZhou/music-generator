@@ -7,6 +7,37 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.25 做了 M21 参数自动搜索，结论是"当前母带配置已经在参数空间的前沿"。**
+
+`tools/search_master.mjs`：6 维（threshold/ratio/release/width/drive/targetLufs）、
+140 组随机 + 两轮坐标下降、**90 秒**跑完。能做到这个速度是因为一个前提：
+母带参数只影响母带阶段，所以渲染一次 premaster（6s），之后每组只跑 `master()`（0.66s）。
+为此把 `analyze(path)` 拆出了 `analyzeChannels(L, R, sr)`。
+
+搜索结果：当前 cost 2.20，搜到最好 2.15——差 0.05，噪声。**没改配置。**
+
+三件事值得记：
+
+1. **自动搜索只会优化你写下来的目标。** 第一版没加硬约束，它选了 `drive 0.03`：
+   Crest 14.7 → 15.5，但 4k 带从 0.50 掉回 0.40——把 v1.16/v1.17 两轮才追上的东西拆了。
+   加上"4k 带 ≥ 0.48"之后才得到可用解。
+2. **Crest 是尺度不变的。** 我原以为 `targetLufs` 是 Crest 的杠杆（我们 RMS −16.5、
+   参照 −17.9，差 1.4dB 正好是 Crest 的缺口）——错。降 targetLufs 峰值和 RMS 一起降，
+   比值不动。Crest 只受压缩/饱和/限幅影响。
+3. **4k 带是被 ratio 换走的，不是 drive**（我原来的注释写反了）：
+
+| drive \ ratio | 1.2 | 1.5 |
+|---|---|---|
+| 0.03 | 15.5 / 0.40 | 14.8 / 0.50 |
+| 0.07 | 15.3 / 0.40 | **14.7 / 0.50** ← 当前 |
+| 0.20 | 14.4 / 0.50 | 13.9 / 0.50 |
+
+真要再抬 Crest，得动 premaster——现在 premaster 峰值 **+10.2dBFS**，
+母带一进来就在做 10dB 的增益处理。那是混音的增益分配问题（M20），不是母带参数问题。
+
+**顺手修了个 bug**：`renderScore` 的 `skipMaster` 选项根本不存在（v1.16 重写时丢了），
+第一版搜索因此把母带跑了两遍（质心 338、Crest 13.9）。
+
 **v1.24 是批 4：节奏与织体。** 四项（复合拍 / 过门库 / 贝斯跟底鼓 / 密度曲线），
 收获是**三个"表对了但内容不对"的问题**，全靠新指标才显形：
 
@@ -325,6 +356,7 @@ tools/
   check_meter.mjs          拍号验收：五项自洽检查 + --grooves 打印九种拍号的律动（v1.23 新增）
   analyze_density.mjs      密度曲线：逐段音符/小节 vs 目标区间 + 曲线形状（v1.24 新增）
   check_fills.mjs          过门覆盖：每个段落交界是否有过门、是否落在小节内（v1.24 新增）
+  search_master.mjs        母带参数搜索：6 维/140 组/两轮坐标下降，带硬约束（v1.25 新增）
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
@@ -366,6 +398,7 @@ node tools/analyze_harmony.mjs out/jrock.score.json  # 和声：节奏/词汇/�
 node tools/check_meter.mjs --grooves                 # 九种拍号的派生律动表
 node tools/analyze_density.mjs out/jrock.score.json  # 密度曲线：逐段音符/小节
 node tools/check_fills.mjs out/jrock.score.json      # 过门覆盖
+node tools/search_master.mjs out/jrock.score.json --n 140   # 母带参数搜索（约 90s）
 node src/index.mjs jrock --seed 42 --meter 3/4       # 用 3/4 渲染一版（另存 jrock_3-4.wav）
 node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
 node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi

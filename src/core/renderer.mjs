@@ -23,6 +23,10 @@ export function renderScore(score, opts) {
   const sr = score.sampleRate || 44100;
   // raw：跳过混响与母带，直接拿分轨总线。用于分轨诊断与外部 DAW 交接。
   const raw = !!opts.raw;
+  // skipMaster：只跳过母带，保留混响与总线 EQ。
+  // v1.25（M21）加的：参数搜索要"渲染一次 premaster、母带跑 N 遍"，
+  // 而 raw 会把混响也一起跳过，那就不是母带的输入了。
+  const skipMaster = !!opts.skipMaster;
   const total = Math.ceil(score.duration * sr);
   const mixCfg = MIX[score.mix || 'pop'];
 
@@ -219,7 +223,7 @@ export function renderScore(score, opts) {
   }
 
   const premaster = stemBuf ? [out[0].slice(), out[1].slice()] : null;
-  const stats = master(out, sr, mixCfg.master);
+  const stats = (raw || skipMaster) ? { skippedMaster: true } : master(out, sr, mixCfg.master);
   const result = {
     sampleRate: sr,
     channels: out,

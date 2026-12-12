@@ -56,10 +56,24 @@ const BANDS = [20, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 export function analyze(path) {
   const audio = decodeWav(readFileSync(path));
-  const L = audio.channels[0];
-  const R = audio.channels[1] || audio.channels[0];   // 单声道采样按双声道处理
-  const sr = audio.sampleRate;
-  const n = audio.length;
+  return analyzeChannels(audio.channels[0], audio.channels[1] || audio.channels[0],
+    audio.sampleRate, path);
+}
+
+/**
+ * 从内存里的声道数据算全套指标。
+ *
+ * 抽出来的理由（v1.25 / M21）：参数搜索要跑几百组，每组都写 WAV 再读回来
+ * 是纯浪费（而且 24bit 落盘会引入量化，虽然可忽略）。有了这个入口，
+ * 搜索工具可以"渲染一次 premaster、母带跑 N 遍、内存里直接量"。
+ *
+ * @param {Float32Array} L
+ * @param {Float32Array} R
+ * @param {number} sr
+ * @param {string} [path] 仅用于回填结果里的 file 字段
+ */
+export function analyzeChannels(L, R, sr, path = '<mem>') {
+  const n = L.length;
 
   /* 全局电平 */
   let peak = 0, sum = 0, l2 = 0, r2 = 0, cross = 0, m2 = 0, s2 = 0;
