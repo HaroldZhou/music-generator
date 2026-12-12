@@ -56,26 +56,37 @@ const JR_MOTIFS = {
   // 写 7 会直接冲到 D6 —— 第一版副歌 A 写到 6、再叠一个 up2 就变成了 E6。
   verse: [
     // A：A4 起 → 落到 D4 → 上行冲到 D5 → 收回 A4（提问，高点在 2/3 处）
+    //
+    // v1.27（M13）：节奏词汇扩容。原来时值只有 0.5 / 1 / 1.5 / 2 拍，起音全部落在
+    // 八分网格（每小节 8 个位置），**全曲没有一个十六分音符** —— 音高在变、节奏永远匀速，
+    // 这是"念经感"的节奏侧根因。加入三类词汇，时值和仍是 8 拍（2 小节）：
+    //   十六分对（0.25 + 0.25）：经过性的"赶一下"，落在拍内 1/16
+    //   附点（0.75）：前长后短，天然产生切分
+    //   反拍起音：起音落在 0.75 / 1.75 这种非正拍位置
     [
-      { d: 4, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }, { d: 0, b: 1 },
-      { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 1 },
+      { d: 4, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.25 }, { d: 3, b: 0.25 }, { d: 2, b: 1 },
+      { d: 0, b: 0.75 }, { d: 2, b: 0.25 },
+      { d: 2, b: 0.5 }, { d: 4, b: 0.25 }, { d: 5, b: 0.25 }, { d: 7, b: 0.75 }, { d: 5, b: 0.25 },
+      { d: 4, b: 1 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 },
     ],
     // B：B4 起 → 直接站上 D5 → 下行到 D4 → 回到 B4（回答，高点在第 1 小节）
     [
-      { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1.5 }, { d: 5, b: 1 },
-      { d: 4, b: 0.5 }, { d: 2, b: 0.5 }, { d: 4, b: 1 }, { d: 4, b: 1 }, { d: 5, b: 1 },
+      { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 6, b: 0.25 }, { d: 7, b: 0.25 },
+      { d: 7, b: 1.5 }, { d: 5, b: 0.5 },
+      { d: 4, b: 0.75 }, { d: 2, b: 0.25 }, { d: 4, b: 1 }, { d: 4, b: 1 }, { d: 5, b: 1 },
     ],
   ],
   chorus: [
     // A：低起（D5）→ 上行到 B5 → 收回 D5
+    // 副歌的节奏词汇比主歌更密：副歌是"喊出来"的，切分和十六分才有推力。
     [
-      { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }, { d: 0, b: 1 }, { d: 2, b: 1 },
-      { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 0.5 }, { d: 2, b: 2 },
+      { d: 2, b: 0.5 }, { d: 4, b: 0.25 }, { d: 2, b: 0.25 }, { d: 2, b: 1 }, { d: 0, b: 0.75 }, { d: 2, b: 0.25 },
+      { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.75 }, { d: 4, b: 0.25 }, { d: 4, b: 1 }, { d: 2, b: 1 },
     ],
     // B：站上 B5 → 下行落回 D5 → 回到 B5（高点在第 1 拍）
     [
-      { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 3, b: 1.5 }, { d: 2, b: 1 },
-      { d: 2, b: 0.5 }, { d: 0, b: 0.5 }, { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 1.5 },
+      { d: 5, b: 0.5 }, { d: 4, b: 0.25 }, { d: 5, b: 0.25 }, { d: 5, b: 0.5 }, { d: 3, b: 1.5 }, { d: 2, b: 1 },
+      { d: 2, b: 0.5 }, { d: 0, b: 0.5 }, { d: 2, b: 0.75 }, { d: 4, b: 0.25 }, { d: 4, b: 0.5 }, { d: 5, b: 1.5 },
     ],
   ],
 };
@@ -319,6 +330,8 @@ export function composeJrock(opt = {}) {
         // 强拍吸附收紧到 2 个半音。默认的 4 个半音会把 2 小节动机的移调整段拉低，
         // 结果"陈述"的结尾和"发展"的开头差了 12 个半音（实测句11 有一个 +12 断崖）。
         snap: 2,
+        // 音域上限：主歌/前两遍副歌 12（D5 / D6），最后一遍副歌 14（允许 E6）
+        hiOffset: big ? (sec.role === 'chorus3' ? 14 : 12) : 12,
         r, phraseIndex: idx, isChorus: big,
       });
       for (const n of line) {
@@ -360,6 +373,39 @@ export function composeJrock(opt = {}) {
         }
       }
       if (big) chorusPhrase++; else versePhrase++;
+    }
+  }
+
+  /* ── intro / outro 的动机陈述（M14，v1.27） ──
+   *
+   * 原来 12 个小节（intro 4 + inter 4 + outro 4）完全没有旋律，占全曲 12.5%。
+   * 前奏和尾奏各补 2 小节，用动机的 `frag`（前 3 个音）在低八度陈述——
+   * 是"预告"和"回声"，不是第二段主歌。
+   *
+   * 为什么只补 2 小节：前奏前 2 小节是"单把吉他给动机"的留白（v1.14 刻意做的
+   * 三步进场），加钢琴会把它填掉。间奏保持无旋律——那是吉他 solo 的位置。
+   */
+  for (const sec of SECTIONS) {
+    if (sec.role !== 'intro' && sec.role !== 'outro') continue;
+    const secGrid = grid.filter((g) => g.sec === sec);
+    if (secGrid.length < 4) continue;
+    const from = sec.role === 'intro' ? 2 : secGrid.length - 2;
+    const slice = secGrid.slice(from, from + 2);
+    if (slice.length < 2) continue;
+    const line = realizePhrase({
+      motif: transformMotif(JR_MOTIFS.verse[0], 'frag'),
+      plan: sec.role === 'intro' ? ['identity', 'retro'] : ['retro', 'identity'],
+      scale: SCALE, keyMidi: slice[0].key,
+      register: sec.role === 'intro' ? 0 : 12,
+      bars: 2, beat, barBeats,
+      startTime: slice[0].t0,
+      chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
+      velBase: sec.role === 'intro' ? 0.34 : 0.30,
+      breath: 1.0, snap: 2, hiOffset: 10,
+      r, phraseIndex: 0, isChorus: false,
+    });
+    for (const n of line) {
+      add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 200, gain: 0.70 });
     }
   }
 

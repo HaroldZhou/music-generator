@@ -100,14 +100,20 @@ export function realizePhrase(o) {
   const {
     motif, scale, keyMidi, register = 12, bars = 4, beat, startTime,
     chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false, snap = 4,
-    barBeats = 4,
+    barBeats = 4, hiOffset = 17,
   } = o;
   // 小节拍数由调用方给（v1.23）。3/4 时 4 小节 = 12 拍，不是 16 拍——
   // 写死 4 会让旋律在 3/4 里"跨小节线"，强拍吸附也吸错位置。
   const totalBeats = bars * barBeats;
   const plan = o.plan || phrasePlan(phraseIndex, isChorus, r);
+  // 音域窗口：lo 固定 −7（下 Auxiliary），hi 由调用方给。
+  // v1.27（M13）：加了十六分之后动机的音级跨度变大（B 动机写到 d:7），
+  // 默认 +17 的窗口让主歌冲到 F#5、跨度 16 半音，副歌第一遍就顶到 E6——
+  // 主歌太高、最后一遍副歌就没有"再往上走"的空间了。
+  // 人声旋律的舒适区大约 12 个半音，所以 jrock 传 12（主歌到 D5、副歌到 D6），
+  // 只有 chorus3 传 14（允许 E6）保留"最后一遍推上去"。
   const lo = keyMidi + register - 7;
-  const hi = keyMidi + register + 17;
+  const hi = keyMidi + register + hiOffset;
   const chordOct = Math.round(register / 12);
 
   // 动机的级数是在七声空间里写的（0..9），五声音阶只有 5 个音，

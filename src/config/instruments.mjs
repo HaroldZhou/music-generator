@@ -443,9 +443,21 @@ const DRUMS = {
 const MODERN = {
   eight08: {
     group: 'pop', label: '808 低音', labelEn: '808 Bass', kind: 'synth808',
-    synth: { pitchDrop: 24, pitchTime: 0.06, drive: 0.4, click: 0.25, release: 0.35, attack: 0.004 },
+    // v1.27（M18）：drive 0.4 → 2.0。
+    //
+    // 问题：trap 的 20Hz 带 55.8%（正常应 < 45%）、250Hz 带只有 0.7%——
+    // 低频全堆在基频上，没有谐波，所以在手机/笔记本上"听不见低音"（小喇叭放不出 40Hz）。
+    // 808 的谐波靠 tanh 饱和产生（`drive = 1 + p.drive*3`），0.4 只到 2.2，几乎是纯正弦。
+    //
+    // 实测（trap，seed 42）：
+    //   drive 0.4 → 20Hz 55.8 / 125Hz 4.5 / 250Hz 0.7 / 质心 620
+    //   drive 1.2 → 54.1 / 7.5 / 1.5 / 568
+    //   drive 2.0 → 52.8 / 8.7 / 2.3 / 556   ← 采用（250Hz 过 2%）
+    //   drive 2.6 → 52.2 / 9.0 / 2.7 / 552（再往上增益递减，失真过头）
+    // Crest 不变（13.2）——饱和没有压瞬态，只是加了谐波。
+    synth: { pitchDrop: 24, pitchTime: 0.06, drive: 2.0, click: 0.25, release: 0.35, attack: 0.004 },
     range: [24, 48], gain: 0.32, pan: 0, send: 0.06, velCurve: 1.0,
-    note: 'sin 音高下滑 + click + tanh 饱和（程序化 808）',
+    note: 'sin 音高下滑 + click + tanh 饱和（程序化 808，重饱和版）',
   },
   super: {
     group: 'pop', label: 'Supersaw 主音', labelEn: 'Supersaw', kind: 'synth',
