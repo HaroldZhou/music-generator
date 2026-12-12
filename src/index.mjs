@@ -36,7 +36,8 @@ function renderOne(score, lib, tag) {
   const file = join(OUT, `${tag}.wav`);
   writeFileSync(file, wav);
   writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({
-    name: tag, tempo: score.tempo, barSec: (60 / score.tempo) * 4, mix: score.mix,
+    name: tag, tempo: score.tempo, barSec: score.barSec || (60 / score.tempo) * 4, mix: score.mix,
+    meter: score.meter || '4/4', barBeats: score.barBeats || 4,
     // 调式与主音：analyze_harmony 要靠它决定罗马数字的大小写（小调的 V 是大三）
     scale: score.scale, keyMidi: score.keyMidi,
     // dynamics / sidechain 要落盘：验收工具（audit_genre）和分轨诊断都要读它，
@@ -87,7 +88,14 @@ function main() {
   }
   if (want('jrock')) {
     console.log('\n[日式轻摇滚]');
-    renderOne(composeJrock({ seed, tempo: 168 }), lib, 'jrock');
+    // v1.23：--meter 只对 jrock 生效（其余三首的律动表仍是 4/4 手写）。
+    // 非 4/4 时文件名带拍号后缀，避免覆盖基准 jrock.wav / jrock.score.json。
+    const meter = arg('meter', '4/4');
+    // --tempo 同理：8/8 的"拍"是八分音符，168 的八分会听起来比 4/4@168 慢一倍，
+    // 想同速要标 336。这个换算必须由调用方决定，引擎不替人猜。
+    const tempo = parseInt(arg('tempo', '168'), 10);
+    const tag = meter === '4/4' && tempo === 168 ? 'jrock' : `jrock_${meter.replace('/', '-')}_${tempo}`;
+    renderOne(composeJrock({ seed, tempo, meter }), lib, tag);
   }
 }
 

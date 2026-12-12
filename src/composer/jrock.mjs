@@ -26,7 +26,7 @@
  *
  * 最后一遍副歌整体升两个半音（转调），这是 J-Rock 最常用的"最后一段推上去"手法。
  */
-import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 
 const TEMPO = 168;
@@ -194,8 +194,16 @@ function pickPlan(isChorus, idx, r) {
 export function composeJrock(opt = {}) {
   const tempo = opt.tempo || TEMPO;
   const seed = opt.seed || 5;
+  const meter = opt.meter || '4/4';
+  const spec = meterSpec(meter);
+  const barBeats = spec.barBeats;
+  // 内部网格一律以**四分音符**为单位（所有落点表都是这个单位，改单位会波及全部）。
+  // 4/4：beat = 60/tempo。6/8：四分音符 = 两个八分音符，所以 beat 变成两倍。
+  // 通式：bar = beats × (60/tempo)，beat = bar / barBeats。
+  const beat = (spec.beats * (60 / tempo)) / barBeats;
+  const bar = beat * barBeats;
+  const groove = grooveFromMeter(meter);
   const r = rng(seed);
-  const beat = 60 / tempo, bar = beat * 4;
   const notes = [];
   const add = (inst, midi, start, dur, vel, pan, extra) => {
     if (!Number.isFinite(midi) || midi < 0 || midi > 127) return;
@@ -297,7 +305,7 @@ export function composeJrock(opt = {}) {
         plan: pickPlan(big, planIdx, r),
         scale: SCALE, keyMidi: slice[0].key,
         register: big ? 24 : 12,
-        bars: slice.length, beat,
+        bars: slice.length, beat, barBeats,
         startTime: slice[0].t0,
         chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
         velBase: big ? 0.62 : 0.48,
@@ -332,7 +340,11 @@ export function composeJrock(opt = {}) {
     const role = sec.role;
     const hook = isChorusRole(role);
     const gtrOn = GTR[role] || GTR.verse;
-    const kickOn = KICK[role] || KICK.verse;
+    // M07（v1.23）：4/4 用手写的落点表（那是编曲内容，不是拍号推导出来的）；
+    // 其余拍号由 grooveFromMeter 从 accents 派生——手写表里全是 0..3.5 的四分位置，
+    // 直接套到 3/4 会越过小节线。
+    const kickOn = meter === '4/4' ? (KICK[role] || KICK.verse) : groove.kick;
+    const snareOn = meter === '4/4' ? null : groove.snare;
     // v1.19：和声色彩。realizeProgression 只会给 maj/min 两种三和弦，
     // 4 个和弦循环 64 小节就是"听着平"的和声侧根因。这里按小节在段落里的位置
     // 给属七 / 主和弦加九 / 小和弦加七 / 下属大七（规则见 theory.colorChord）。
@@ -398,6 +410,7 @@ export function composeJrock(opt = {}) {
     const open = hook || role === 'inter' || role === 'outro' || (role === 'intro' && !soloIntro);
     const gtrTimes = soloIntro ? [0, 2] : gtrOn;
     for (const bt of gtrTimes) {
+      if (bt >= barBeats - 1e-9) continue;   // 拍号短于 4/4 时，丢掉小节外的落点
       // 和声节奏变化时，吉他跟着当拍的和弦走（不是整小节一个根音）
       const gtrRoot = chordAtBeat(bt).root;
       const power = hook ? [gtrRoot, gtrRoot + 7, gtrRoot + 12] : [gtrRoot, gtrRoot + 7];
@@ -434,25 +447,36 @@ export function composeJrock(opt = {}) {
       // 力度值要按"鼓手实际打多重"给，不能按"混音里想听多响"给。
       // 原来军鼓 0.58、踩镲 0.26，实测每击峰值比底鼓低 6.6dB / 15.6dB ——
       // 那不是鼓手在打摇滚，是有人在轻轻敲。混音平衡交给 pieces.gain。
-      for (const bt of kickOn) add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.86 : 0.72, 0, { piece: 'kick' });
-      add('drums', 38, t0 + beat, 0.1, hook ? 0.82 : 0.70, 0.04, { piece: 'snare' });
-      // M11：军鼓 ghost note。真实鼓手的"2、4 拍之间"不是空的——右手会带 2–4 下
-      // 极轻的军鼓（ghost），那是律动"活"的主要来源。只在主歌/预副歌加：
-      // 副歌的反拍已经由开镲+16 分踩镲填满，再加 ghost 会糊。
-      if (!hook) {
-        for (const gp of [0.75, 1.75, 2.75, 3.25]) {
-          if (r() < 0.5) {
-            add('drums', 38, t0 + gp * beat, 0.06, 0.10 + r() * 0.08, 0.06, { piece: 'snare' });
+      for (const bt of kickOn) {
+        if (bt >= barBeats - 1e-9) continue;   // 拍号比落点表短时，丢掉小节外的位置
+        add('drums', 36, t0 + bt * beat, 0.12, hook ? 0.86 : 0.72, 0, { piece: 'kick' });
+      }
+      if (snareOn) {
+        // 非 4/4：军鼓落点由拍号派生（2/4 第 2 拍、3/4 第 2/3 拍、8/8 中点…）
+        for (const bt of snareOn) {
+          if (bt >= barBeats - 1e-9) continue;
+          add('drums', 38, t0 + bt * beat, 0.1, hook ? 0.82 : 0.70, 0.04, { piece: 'snare' });
+        }
+      } else {
+        add('drums', 38, t0 + beat, 0.1, hook ? 0.82 : 0.70, 0.04, { piece: 'snare' });
+        // M11：军鼓 ghost note。真实鼓手的"2、4 拍之间"不是空的——右手会带 2–4 下
+        // 极轻的军鼓（ghost），那是律动"活"的主要来源。只在主歌/预副歌加：
+        // 副歌的反拍已经由开镲+16 分踩镲填满，再加 ghost 会糊。
+        if (!hook) {
+          for (const gp of [0.75, 1.75, 2.75, 3.25]) {
+            if (r() < 0.5) {
+              add('drums', 38, t0 + gp * beat, 0.06, 0.10 + r() * 0.08, 0.06, { piece: 'snare' });
+            }
           }
         }
+        if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.84 : 0.72, 0.04, { piece: 'snare' });
+        else add('drums', 38, t0 + 2 * beat, 0.1, 0.76, 0.04, { piece: 'snare' });
       }
-      if (role !== 'bridge') add('drums', 38, t0 + 3 * beat, 0.1, hook ? 0.84 : 0.72, 0.04, { piece: 'snare' });
-      else add('drums', 38, t0 + 2 * beat, 0.1, 0.76, 0.04, { piece: 'snare' });
 
       // M09：16 分只在 120–190 BPM 用（见 theory.sixteenthsOk）。
       // 原来写死 hook ? 0.25 : 0.5，等于"不管多快多慢，副歌都是 16 分"。
       const hatStep = hook && sixteenthsOk(tempo) ? 0.25 : 0.5;
-      const hatN = Math.round(4 / hatStep);
+      const hatN = Math.round(barBeats / hatStep);
       for (let k = 0; k < hatN; k++) {
         const pos = k * hatStep;
         const onBeat = Math.abs(pos % 1) < 1e-6;
@@ -515,7 +539,7 @@ export function composeJrock(opt = {}) {
       // 原因见 instruments.mjs：cymbal bank 的 variant:'plain' 取到的是软槌层
       // （质心 560–654Hz，8k 以上 0.0%），根本没有高频可填；而 0.14 力度只拿到 pp1 层，
       // 电平低到被整轨完全掩盖。留着只是白算 192 个音符。
-      if (hook && b % 2 === 1) add('drums', 46, t0 + 3.5 * beat, 0.12, 0.38, 0.3, { piece: 'openhat' });
+      if (hook && b % 2 === 1) add('drums', 46, t0 + (barBeats - 0.5) * beat, 0.12, 0.38, 0.3, { piece: 'openhat' });
       if (hook && b === 0) add('drums', 49, t0, 0.5, 0.44, -0.3, { piece: 'crash' });
       if (role === 'bridge' && b === 0) add('drums', 49, t0, 0.6, 0.38, -0.3, { piece: 'crash' });
 
@@ -528,6 +552,7 @@ export function composeJrock(opt = {}) {
       // 既抽到最软的采样层、又被 amp=gain×vel^curve 二次衰减，分轨实测 −68.7dB，
       // 等于没写。0.6 拿到中力度层，音色才是"木吉他"而不是"拨弦的影子"。
       for (const bt of [0, 1.5, 2, 3.5]) {
+        if (bt >= barBeats - 1e-9) continue;
         for (const m of acc) add('guitar', m + 12, t0 + bt * beat, beat * 0.5, 0.6, -0.5, { hp: 95 });
       }
     }
@@ -546,12 +571,12 @@ export function composeJrock(opt = {}) {
     /* 段落末尾过门：桶鼓三连 */
     if (b === sec.bars - 1 && (role === 'pre' || role === 'pre2' || role === 'inter')) {
       for (let k = 0; k < 3; k++) {
-        add('drums', 47, t0 + (3 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.22, { piece: 'tomHigh' });
+        add('drums', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.22, { piece: 'tomHigh' });
       }
     }
     if (b === sec.bars - 1 && hook) {
-      add('drums', 45, t0 + 3 * beat, 0.1, 0.5, 0.2, { piece: 'tomMid' });
-      add('drums', 47, t0 + 3.5 * beat, 0.1, 0.56, 0.24, { piece: 'tomHigh' });
+      add('drums', 45, t0 + (barBeats - 1) * beat, 0.1, 0.5, 0.2, { piece: 'tomMid' });
+      add('drums', 47, t0 + (barBeats - 0.5) * beat, 0.1, 0.56, 0.24, { piece: 'tomHigh' });
     }
 
     /* 铺底层：只在副歌，长音托住高频 */
@@ -584,6 +609,9 @@ export function composeJrock(opt = {}) {
 
   return {
     name: 'jrock', mix: 'rock', tempo, keyMidi: KEY, scale: 'major',
+    // 拍号（v1.23）：barSec 由 beats × 60/tempo 决定，不再是 4×beat。
+    // 落盘是为了让 renderer 的段落自动化、MIDI 的拍号 meta、verify 的检查都读同一处。
+    meter, barBeats, barSec: bar,
     // 和声网格落盘：验收工具（analyze_harmony）要读它，否则只能从音符反推和弦
     harmony: grid.map((g, i) => {
       const raw = g.segs || [{ at: 0, chord: g.chord }];

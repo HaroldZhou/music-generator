@@ -77,7 +77,12 @@ export function exportMidi(score, opts = {}) {
   const conductor = [];
   const usecPerQuarter = Math.round(60000000 / tempo);
   conductor.push({ tick: 0, order: 0, data: meta(0x51, [(usecPerQuarter >> 16) & 255, (usecPerQuarter >> 8) & 255, usecPerQuarter & 255]) });
-  conductor.push({ tick: 0, order: 1, data: meta(0x58, [4, 2, 24, 8]) });
+  // 拍号 meta（v1.23）：原来硬写 4/4，3/4 的曲子导进 DAW 会显示 4/4。
+  // 0x58 四个字节：分子 / 分母的以 2 为底的幂 / MIDI clocks per metronome / 32nd per quarter
+  const tsM = /^(\d+)\/(\d+)$/.exec(score.meter || '4/4') || [null, '4', '4'];
+  const tsNum = parseInt(tsM[1], 10);
+  const tsDen = Math.log2(parseInt(tsM[2], 10));
+  conductor.push({ tick: 0, order: 1, data: meta(0x58, [tsNum, tsDen, 24, 8]) });
   const tracks = [writeTrack(conductor, score.name || 'conductor')];
 
   let nextCh = 0;

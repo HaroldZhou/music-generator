@@ -100,8 +100,11 @@ export function realizePhrase(o) {
   const {
     motif, scale, keyMidi, register = 12, bars = 4, beat, startTime,
     chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false, snap = 4,
+    barBeats = 4,
   } = o;
-  const totalBeats = bars * 4;
+  // 小节拍数由调用方给（v1.23）。3/4 时 4 小节 = 12 拍，不是 16 拍——
+  // 写死 4 会让旋律在 3/4 里"跨小节线"，强拍吸附也吸错位置。
+  const totalBeats = bars * barBeats;
   const plan = o.plan || phrasePlan(phraseIndex, isChorus, r);
   const lo = keyMidi + register - 7;
   const hi = keyMidi + register + 17;
@@ -148,10 +151,10 @@ export function realizePhrase(o) {
       while (midi < lo) { deg += N; midi = degreeToMidi(keyMidi + register, scale, deg); }
 
       // 强拍落和弦音（不超过四度就拉过去，太远就保留旋律音）
-      const inBar = t % 4;
+      const inBar = t % barBeats;
       const onBeat = Math.abs(inBar - Math.round(inBar)) < 1e-6;
       if (onBeat && dur >= 0.75) {
-        const barIdx = Math.floor(t / 4) % chords.length;
+        const barIdx = Math.floor(t / barBeats) % chords.length;
         const c = chords[barIdx];
         if (c) {
           const tones = pickTones(c.root, c.q, chordOct);

@@ -456,6 +456,78 @@ export function meterSpec(ts) {
 }
 
 /**
+ * 从拍号派生鼓组骨架（v1.23 / M07）。
+ *
+ * 返回的落点全部是**四分音符坐标**（0 = 小节第一拍），和 jrock 里手写的
+ * `KICK` / `GTR` 表同单位，可以直接替换。
+ *
+ * 为什么不能只改小节长度：3/4 用 4/4 的落点表会得到"底鼓 0/2、军鼓 1/3"，
+ * 但 3/4 根本没有第 4 拍——第 3 拍的军鼓会落在小节外，第 4 拍直接丢音。
+ * 律动必须由 `grouping` 派生，否则"小节长度对了、内容还是 4/4"。
+ *
+ * 四种形状，对应四类拍号：
+ *
+ * | 形状 | 拍号 | 底鼓 | 军鼓 | 道理 |
+ * |---|---|---|---|---|
+ * | 每拍一组 | 2/4、3/4 | 第 1 拍 | 其余各拍 | 进行曲"咚-哒"、圆舞曲"嘭-恰-恰" |
+ * | 偶数分组 | 4/4（2+2） | 每组起点 | 每组中点 | 标准的 1/3 拍反拍 |
+ * | 复合拍 | 6/8、12/8 | 每组起点 | 隔组一次 | 大拍是附点四分，军鼓落第 2、4 个大拍 |
+ * | 不对称 | 8/8（3+3+2）、16/16 | 每组起点 | 只落小节中点 | tresillo 的底鼓走 3+3+2，军鼓一下 |
+ *
+ * 8/8 的军鼓为什么只有一下：每个组中点都打军鼓会得到 1.5 / 3 / 4 三下连击，
+ * 那是"三连音进行曲"，不是 tresillo。tresillo 的军鼓/拍手落在小节中点（2），
+ * 正好是第二组的中腰——这才是 reggaeton / dembow 的形状。
+ *
+ * @param {string} ts 拍号，如 '4/4' / '3/4' / '8/8'
+ * @returns {{meter:string, barBeats:number, beatQuarters:number, kick:number[], snare:number[], accents:number[]}}
+ */
+export function grooveFromMeter(ts) {
+  const spec = meterSpec(ts);
+  const G = spec.grouping.map((g) => g * spec.beatQuarters);
+  const eq = (a, b) => Math.abs(a - b) < 1e-9;
+  const r6 = (v) => +v.toFixed(6);
+  const kick = [];
+  const snare = [];
+  let acc = 0;
+
+  if (G.every((g) => eq(g, 1))) {
+    // 每拍自成一组的单拍子：2/4（1+1）、3/4（1+1+1）
+    kick.push(0);
+    for (let i = 1; i < G.length; i++) snare.push(r6(acc + i * spec.beatQuarters));
+  } else if (eq(spec.beatQuarters, 1)) {
+    // 拍单位是四分、每组 >= 2 拍：4/4（2+2）、2/2（2+2）
+    for (const g of G) {
+      kick.push(r6(acc));
+      snare.push(r6(acc + g / 2));
+      acc += g;
+    }
+  } else if (G.every((g) => eq(g, G[0]))) {
+    // 复合拍：6/8（3+3）、12/8（3+3+3+3）—— 军鼓隔组一次
+    G.forEach((g, i) => {
+      kick.push(r6(acc));
+      if (i % 2 === 1) snare.push(r6(acc));
+      acc += g;
+    });
+  } else {
+    // 不对称分组：8/8（3+3+2）、16/16 —— 底鼓走 tresillo，军鼓只落中点
+    for (const g of G) {
+      kick.push(r6(acc));
+      acc += g;
+    }
+    snare.push(r6(spec.barBeats / 2));
+  }
+
+  return {
+    meter: ts,
+    barBeats: spec.barBeats,
+    beatQuarters: spec.beatQuarters,
+    accents: spec.accents,
+    kick,
+    snare,
+  };
+}
+
+/**
  * 十六分音符在什么速度区间内"能听清"。
  *
  * 16 分 = 一拍的 1/4，时间 = 15000/tempo 毫秒：

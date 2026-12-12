@@ -3,7 +3,7 @@ import {
   chordNotes, chordBass, invertChord, harmonicFunction, triadQuality, chordAt,
   secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
   checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
-  METERS, meterSpec, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
+  METERS, meterSpec, grooveFromMeter, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
   GONG_OF, pianyinOf,
 } from '../src/composer/theory.mjs';
 let pass = 0, fail = 0; const issues = [];
@@ -102,6 +102,23 @@ ok(Object.keys(METERS).every((m) => {
   const sum = s.grouping.reduce((a, b) => a + b, 0);
   return sum === s.beats && Math.abs(s.accents[s.accents.length - 1] + s.grouping[s.grouping.length - 1] * s.beatQuarters - s.barBeats) < 1e-9;
 }), '每个拍号的分组之和 = 拍数，且末组正好收在小节末尾');
+// 律动派生（v1.23 / M07）：底鼓跟重音、军鼓跟分组
+eq(grooveFromMeter('4/4').kick, [0, 2], 'groove 4/4 底鼓');
+eq(grooveFromMeter('4/4').snare, [1, 3], 'groove 4/4 军鼓');
+eq(grooveFromMeter('2/4').kick, [0], 'groove 2/4 底鼓只有第 1 拍');
+eq(grooveFromMeter('2/4').snare, [1], 'groove 2/4 军鼓第 2 拍');
+eq(grooveFromMeter('3/4').kick, [0], 'groove 3/4 底鼓第 1 拍');
+eq(grooveFromMeter('3/4').snare, [1, 2], 'groove 3/4 军鼓第 2、3 拍（嘭-恰-恰）');
+eq(grooveFromMeter('6/8').kick, [0, 1.5], 'groove 6/8 底鼓按大拍');
+eq(grooveFromMeter('6/8').snare, [1.5], 'groove 6/8 军鼓第 2 个大拍');
+eq(grooveFromMeter('8/8').kick, [0, 1.5, 3], 'groove 8/8 底鼓走 tresillo');
+eq(grooveFromMeter('8/8').snare, [2], 'groove 8/8 军鼓只落小节中点');
+eq(grooveFromMeter('12/8').snare, [1.5, 4.5], 'groove 12/8 军鼓隔组');
+ok(Object.keys(METERS).every((m) => {
+  const g = grooveFromMeter(m);
+  const all = [...g.kick, ...g.snare];
+  return all.every((x) => x >= 0 && x < g.barBeats) && g.kick[0] === 0 && g.snare.length > 0;
+}), '每个拍号的律动落点都在小节内，且底鼓起于第 1 拍、至少有一记军鼓');
 eq(rhythmPattern('tresillo'), [0,1.5,2,3.5], 'rhythm tresillo');
 for (const [n, p] of Object.entries(RHYTHM_PATTERNS)) { ok(p.every(x => x >= 0 && x < 4), 'rhythm range ' + n); ok(p.every((x,i) => i===0 || x > p[i-1]), 'rhythm sorted ' + n); }
 eq(gridPositions(2, 0.5), [0,0.5,1,1.5], 'grid'); eq(swingPositions([0,0.5,1], 0.1), [0,0.6,1], 'swing');

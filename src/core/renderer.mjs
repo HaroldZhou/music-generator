@@ -187,7 +187,9 @@ export function renderScore(score, opts) {
   // 放在混响之后、母带之前 —— 量的是"实际听到的响度"，推的是总推子。
   let automation = null;
   if (score.dynamics && score.dynamics.targets && (score.sections || []).length) {
-    const barSec = (60 / (score.tempo || 120)) * 4;
+    // v1.23：小节长度读 score.barSec（编曲器按拍号算好），不再写死 4 拍。
+    // 3/4 的段落自动化如果按 4 拍切，段落的 S 曲线会整段错位。
+    const barSec = score.barSec || (60 / (score.tempo || 120)) * 4;
     const measured = measureSections(out, sr, score.sections, barSec);
     const pts = buildGainPoints(score.sections, measured, score.dynamics.targets, {
       barSec,

@@ -7,6 +7,36 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.23 把拍号真正接进了生成链。** 此前"小节"在代码里恒等于 4 个四分音符：
+四个编曲器写 `bar = beat * 4`、`realizePhrase` 写 `totalBeats = bars * 4`、
+renderer 的段落自动化写 `(60/tempo)*4`、MIDI 硬写 4/4——`theory.mjs` 里的
+`meterSpec` 和那张 8 条节奏型表**只有单元测试在调**。
+
+这一轮做了三件事：
+
+1. **`barBeats` 贯通**：`beat = spec.beats × (60/tempo) / barBeats`。4/4 时这个式子
+   退化成 `60/tempo`，所以是纯兼容改动——四首曲子渲染结果逐音不变（`regress` 无漂移）。
+2. **律动由拍号派生**（`theory.grooveFromMeter`）：底鼓跟 `grouping` 的组起点、
+   军鼓按"每组中点 / 隔组 / 小节中点"三种规则。jrock 现在能出
+   `--meter 3/4`（底鼓 1、军鼓 2/3）和 `--meter 8/8`（底鼓 0/1.5/3，tresillo）。
+3. **`tools/check_meter.mjs`**：五项自洽检查（meter 合法 / barBeats / barSec /
+   段落 startBar 累加 / 音符越界），已接进 `npm test`。
+
+```
+4/4   底鼓 0 2           军鼓 1 3
+2/4   底鼓 0             军鼓 1
+3/4   底鼓 0             军鼓 1 2
+6/8   底鼓 0 1.5         军鼓 1.5
+8/8   底鼓 0 1.5 3       军鼓 2
+```
+
+**只接入了 jrock**：其余三首的鼓组表是 4/4 手写的（`KICK[role]` 全是 0..3.5 的四分位置），
+强行换拍号会得到"小节长度对了、落点越过小节线"的东西。
+
+**一个必须说清的代价**：拍号换了之后混音平衡没有重标。踩镲/crash 的电平是按 4/4 的
+密度标定的，3/4 因为整体更短更密，谱质心从 273 跳到 506——这不是"变亮更好"，
+是"同一套电平配了不同密度的织体"。要做真曲子必须重标一遍。
+
 **v1.19 补的是和声层，并且把"作曲编曲"整块整理成了可执行的规范**（`docs/composition-craft.md`）。
 
 前十八个版本里，和声层只有一个 `realizeProgression`：产出 maj/min 两种三和弦，
@@ -274,6 +304,7 @@ tools/
   probe_flat.mjs           分段平坦度：0.5–20k 每段单独算，区分"金属感"与"沙沙声"（v1.16 新增）
   analyze_melody.mjs       旋律分析：逐句音域/轮廓/音程分布 + 轮廓相似度矩阵（v1.18 新增）
   analyze_harmony.mjs      和声分析：和声节奏/和弦词汇/色彩覆盖率/终止式（v1.19 新增）
+  check_meter.mjs          拍号验收：五项自洽检查 + --grooves 打印九种拍号的律动（v1.23 新增）
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
@@ -312,6 +343,8 @@ node tools/probe_cym.mjs samples/vcsl/cymbal/*.wav   # 镲片采样：质心/衰
 node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 分段平坦度
 node tools/analyze_melody.mjs out/jrock.score.json   # 旋律：逐句跨度/轮廓/重复度
 node tools/analyze_harmony.mjs out/jrock.score.json  # 和声：节奏/词汇/色彩/终止式
+node tools/check_meter.mjs --grooves                 # 九种拍号的派生律动表
+node src/index.mjs jrock --seed 42 --meter 3/4       # 用 3/4 渲染一版（另存 jrock_3-4.wav）
 node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
 node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi
 ```
