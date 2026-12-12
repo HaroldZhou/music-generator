@@ -7,6 +7,41 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.18 修的是旋律层——之前十四个版本一直在调编曲和混音，没人碰过旋律本身。**
+
+诊断先行（新增 `tools/analyze_melody.mjs`）：jrock 的 52 个有旋律小节里只有 **18 种**
+动机单元，前 4 种覆盖 25 小节；13 个乐句里 **3 对轮廓相似度 1.00**（小节 12/32/48、
+20/40）；逐句跨度中位只有 **8 个半音**（13 句里 8 句 ≤8），且句内最高音出现在乐句的
+**4–9%** 处——每句都是"起高、泄气"。
+
+根因在代码：动机 6 个音、时值和正好 4 拍 = **1 小节**，而 `realizePhrase` 每轮陈述一次
+动机、`phrasePlan` 只返回 2 项 —— 于是 4 小节乐句 = 同一个 1 小节动机陈述 4 次。
+
+改法（`JR_MOTIFS` + `JR_PLANS`，不动 `melody.mjs` 的默认行为，其余三首不受影响）：
+
+1. **动机 6 音/1 小节 → 9-10 音/2 小节**，一个乐句正好 = 陈述 + 发展各一次；
+2. **每个段落两条动机 A/B**：A 上行（高点在后半）、B 下行（高点在前半），
+   按乐句序号交替——一个段落的第一句提问、第二句回答；
+3. **六组变形表**（identity / up2 / down2 / retro / seqUp / seqDown），
+   按段落内乐句序号取，主歌副歌分开计数（原来共用一个计数器，`%4` 必然撞车）；
+4. 新增两种变形 `seqUp`/`seqDown`（只把动机后半移高/移低一级）——能改变音程形状的
+   变形只有 invert/retro/frag，而 invert 会把宽音域动机甩出音区，frag 会让后半空掉；
+5. 强拍和弦音吸附从 4 个半音收到 2 个：4 个半音会把整段移调吃掉，接缝处出现 12 半音断崖。
+
+| 指标 | v1.17 | v1.18 |
+|---|---|---|
+| 不同小节动机单元 | 18 | **30** |
+| 单单元最多重复 | ×9 | **×3** |
+| 不重复的乐句轮廓 | 10/13 | **13/13** |
+| 相似度 ≥0.85 的句对 | 4/78（最高 1.00） | **0/78**（最高 0.74） |
+| 逐句跨度中位 | 8 半音 | **12** |
+| 跨度 ≤8 半音的句 | 8/13 | **0/13** |
+| 每句音数 | 恒 24 | 20–22 |
+| 旋律密度 | 1.19 音/拍 | 1.22 |
+
+混音侧没有退化：抖动 7.9（参照 7.8）、占空比 91%（90）、Crest 14.7、Side/Mid −10.8、
+相关度 0.85；连奏缝断裂 0%。
+
 **v1.17 补上了 O11 剩下的一半：高频连续性。**
 
 v1.15 把占空比追到 82%（参照 90%）之后卡住，当时的结论是"主歌比副歌高频低 5.6dB，
@@ -207,6 +242,7 @@ tools/
   probe_cym.mjs            镲片采样体检：质心/八度带/衰减到 −20dB 的时间（v1.12 新增）
   probe_hf.mjs             高频段（>2k）：电平/抖动/占空比，判断"偏响还是偏断"（v1.12 新增）
   probe_flat.mjs           分段平坦度：0.5–20k 每段单独算，区分"金属感"与"沙沙声"（v1.16 新增）
+  analyze_melody.mjs       旋律分析：逐句音域/轮廓/音程分布 + 轮廓相似度矩阵（v1.18 新增）
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
@@ -243,6 +279,7 @@ node tools/pulse_dip.mjs out/jrock.score.json --stems --band low   # 低频段�
 node tools/probe_hf.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 高频段：偏响还是偏断
 node tools/probe_cym.mjs samples/vcsl/cymbal/*.wav   # 镲片采样：质心/衰减
 node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 分段平坦度
+node tools/analyze_melody.mjs out/jrock.score.json   # 旋律：逐句跨度/轮廓/重复度
 node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
 node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi
 ```

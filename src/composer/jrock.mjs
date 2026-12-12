@@ -38,11 +38,77 @@ const SCALE = SCALES.major;           // D 大调
  * 一个字一个音，不像抒情歌那样拖长音。
  */
 const JR_MOTIFS = {
-  // 主歌：G4-A4-C5-A4-G4-E4，峰值落在 C5（register 12 → D4 起）
-  verse: [{ d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }],
-  // 副歌：整体抬八度（register 24 → D5 起），峰值 B5。
-  // 注意级数必须留在 0..6：写 7、9 会再叠一个八度，旋律直接冲到 D6 以上。
-  chorus: [{ d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 3, b: 0.5 }, { d: 2, b: 0.5 }, { d: 3, b: 1 }, { d: 0, b: 1 }],
+  // v1.18：动机从 6 音/1 小节扩到 9-10 音/2 小节，并且每个段落**两条**动机（A/B）。
+  //
+  // 为什么必须扩：原来的动机时值和正好 4 拍 = 1 小节，而 realizePhrase 的循环
+  // 每轮陈述一次动机、phrasePlan 只返回 2 项 —— 于是 4 小节乐句 = 同一个 1 小节动机
+  // 陈述 4 次（小节 4-7 逐音相同）。实测 52 个有旋律的小节里只有 18 种动机单元，
+  // 前 4 种覆盖 25 小节；13 个乐句里 3 对轮廓相似度 1.00（小节 12/32/48、20/40）。
+  //
+  // 为什么是两条而不是一条：只有一条动机时，一个段落的两个乐句只能靠"变形"区分，
+  // 而 up2/down2 不改变音程形状。A/B 是真实歌曲的做法——第一句提问、第二句回答，
+  // 两条动机的**弧线方向相反**：A 上行（高点在后半），B 下行（高点在前半）。
+  //
+  // 级数说明：0=D 1=E 2=F# 3=G 4=A 5=B 6=C# 7=D5。写 7 及以上会跨八度。
+  // 主歌 register 12（D4 起）用到 7 = D5；副歌 register 24（D5 起）只能用 0..6，
+  // 写 7 会直接冲到 D6 —— 第一版副歌 A 写到 6、再叠一个 up2 就变成了 E6。
+  verse: [
+    // A：A4 起 → 落到 D4 → 上行冲到 D5 → 收回 A4（提问，高点在 2/3 处）
+    [
+      { d: 4, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }, { d: 0, b: 1 },
+      { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 1 },
+    ],
+    // B：B4 起 → 直接站上 D5 → 下行到 D4 → 回到 B4（回答，高点在第 1 小节）
+    [
+      { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 7, b: 1.5 }, { d: 5, b: 1 },
+      { d: 4, b: 0.5 }, { d: 2, b: 0.5 }, { d: 4, b: 1 }, { d: 4, b: 1 }, { d: 5, b: 1 },
+    ],
+  ],
+  chorus: [
+    // A：低起（D5）→ 上行到 B5 → 收回 D5
+    [
+      { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 1 }, { d: 0, b: 1 }, { d: 2, b: 1 },
+      { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 2, b: 0.5 }, { d: 2, b: 2 },
+    ],
+    // B：站上 B5 → 下行落回 D5 → 回到 B5（高点在第 1 拍）
+    [
+      { d: 5, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 0.5 }, { d: 3, b: 1.5 }, { d: 2, b: 1 },
+      { d: 2, b: 0.5 }, { d: 0, b: 0.5 }, { d: 2, b: 0.5 }, { d: 4, b: 0.5 }, { d: 5, b: 1.5 },
+    ],
+  ],
+};
+
+/**
+ * 每个 4 小节乐句用哪两种变形（陈述 + 发展）。
+ *
+ * 只有 up2/down2 会保留音程形状，所以"发展"这一项必须挑会改变音程的变形
+ * （retro 逆行 / invert 倒影），否则 13 个乐句的轮廓还是同一句换调。
+ * 六组而不是四组：四组时 `idx % 4` 会让主歌第 2 句和副歌第 2 句撞同一套。
+ *
+ * 两条硬约束，都是踩出来的：
+ *  1. **动机必须"闭合"（首尾同一级）。** 第一版 B 动机从 5 级起、收到 0 级，
+ *     陈述 1 用 down2（收在 −2 级）、陈述 2 从 5 级起 —— 接缝处 +7 级 ≈ 12 个半音，
+ *     听起来是两段拼接而不是一句旋律。首尾同级之后，接缝最多差 2 级。
+ *  2. **两次陈述的移调差 ≤2 度，且第一项也要变。** 原来六组第一项全是 identity，
+ *     于是"所有乐句的前半段相同"，轮廓相似度仍是 0.89（句1↔句4↔句13）。
+ */
+const JR_PLANS = {
+  verse: [
+    ['identity', 'up2'],
+    ['down2', 'identity'],
+    ['identity', 'seqDown'],
+    ['up2', 'identity'],
+    ['down2', 'retro'],
+    ['identity', 'down2'],
+  ],
+  chorus: [
+    ['identity', 'up2'],
+    ['up2', 'identity'],
+    ['identity', 'seqUp'],
+    ['down2', 'seqDown'],
+    ['down2', 'seqUp'],
+    ['up2', 'retro'],
+  ],
 };
 
 /**
@@ -117,6 +183,14 @@ const GTR = {
 
 const isChorusRole = (role) => role.startsWith('chorus');
 
+/** 取第 idx 个乐句的变形组合。少量随机替换，避免每首歌都一模一样。 */
+function pickPlan(isChorus, idx, r) {
+  const table = isChorus ? JR_PLANS.chorus : JR_PLANS.verse;
+  const plan = table[idx % table.length].slice();
+  if (r() > 0.78) plan[1] = ['retro', 'invert', 'down2'][Math.floor(r() * 3) % 3];
+  return plan;
+}
+
 export function composeJrock(opt = {}) {
   const tempo = opt.tempo || TEMPO;
   const seed = opt.seed || 5;
@@ -141,7 +215,10 @@ export function composeJrock(opt = {}) {
   const barsTotal = cursor;
 
   /* ── 旋律层：钢琴，主歌低八度、副歌高八度 ── */
-  let phraseNo = 0;
+  // 主歌和副歌各自计数：原来共用一个 phraseNo，`% 4` 会让主歌第 2 句和
+  // 副歌第 2 句撞同一套变形（实测 3 对乐句逐音相同）。
+  let versePhrase = 0;
+  let chorusPhrase = 0;
   for (const sec of SECTIONS) {
     if (!['verse', 'pre', 'chorus', 'verse2', 'pre2', 'chorus2', 'bridge', 'chorus3'].includes(sec.role)) continue;
     const big = isChorusRole(sec.role);
@@ -149,8 +226,19 @@ export function composeJrock(opt = {}) {
     for (let p = 0; p * 4 < sec.bars; p++) {
       const slice = secGrid.slice(p * 4, p * 4 + 4);
       if (!slice.length) break;
+      const idx = big ? chorusPhrase : versePhrase;
+      // bridge 是"最后一口气"，固定用第 4 组（第一项是 up2 而不是 identity）：
+      // idx 走到 6 时 6 % 6 = 0，会和主歌第 1 句撞（实测句12 与句1 相似度 0.95，
+      // 因为两组的"陈述"都是 identity，前半段逐音相同）。
+      const planIdx = sec.role === 'bridge' ? 3 : idx;
+      // A/B 动机按乐句序号交替：同一段落里第一句用 A、第二句用 B。
+      const bank = big ? JR_MOTIFS.chorus : JR_MOTIFS.verse;
       const line = realizePhrase({
-        motif: big ? JR_MOTIFS.chorus : JR_MOTIFS.verse,
+        motif: bank[idx % bank.length],
+        // 自己给 plan，不走 melody.mjs 的 phrasePlan —— 那套是给 1 小节动机写的
+        // （2 项 = 每小节一次陈述），换成 2 小节动机后含义变成"陈述 + 发展"。
+        // 不共用也意味着改这里不会波及 pop/orchestra/trap。
+        plan: pickPlan(big, planIdx, r),
         scale: SCALE, keyMidi: slice[0].key,
         register: big ? 24 : 12,
         bars: slice.length, beat,
@@ -158,14 +246,17 @@ export function composeJrock(opt = {}) {
         chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
         velBase: big ? 0.62 : 0.48,
         breath: big ? 0.3 : 0.55,
-        r, phraseIndex: phraseNo, isChorus: big,
+        // 强拍吸附收紧到 2 个半音。默认的 4 个半音会把 2 小节动机的移调整段拉低，
+        // 结果"陈述"的结尾和"发展"的开头差了 12 个半音（实测句11 有一个 +12 断崖）。
+        snap: 2,
+        r, phraseIndex: idx, isChorus: big,
       });
       for (const n of line) {
         // 钢琴在 J-Rock 里是"色彩"不是"主体"：分轨实测它比失真吉他响 1.5dB，
         // 而 500Hz 一带的能量有 76% 来自钢琴 —— 这正是整首"糊"的来源。
         add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 0.88 });
       }
-      phraseNo++;
+      if (big) chorusPhrase++; else versePhrase++;
     }
   }
 

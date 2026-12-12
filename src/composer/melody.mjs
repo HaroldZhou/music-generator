@@ -36,6 +36,19 @@ export function transformMotif(motif, kind) {
     case 'aug': return m.map(x => ({ ...x, b: x.b * 1.5 }));
     case 'dim': return m.map(x => ({ ...x, b: Math.max(0.25, x.b * 0.5) }));
     case 'frag': return m.slice(0, Math.max(3, m.length - 2));
+    // 模进（sequence）：只把动机的**后半**移高/移低一级。
+    // 为什么需要它：能改变音程形状的变形只有 invert / retro / frag，
+    // 而 invert 的镜像会把宽音域动机甩到很远的音区（实测出现 −11 半音的断崖），
+    // frag 会缩短动机导致乐句后半空掉。模进只动后半、幅度一级，
+    // 既换了音程又不脱离音区——这是真实旋律发展里最常用的手法。
+    case 'seqUp': {
+      const h = Math.ceil(m.length / 2);
+      return m.map((x, i) => (i >= h ? { ...x, d: x.d + 1 } : x));
+    }
+    case 'seqDown': {
+      const h = Math.ceil(m.length / 2);
+      return m.map((x, i) => (i >= h ? { ...x, d: x.d - 1 } : x));
+    }
     default: return m;
   }
 }
@@ -86,7 +99,7 @@ export function phrasePlan(phraseIndex, isChorus, r) {
 export function realizePhrase(o) {
   const {
     motif, scale, keyMidi, register = 12, bars = 4, beat, startTime,
-    chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false,
+    chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false, snap = 4,
   } = o;
   const totalBeats = bars * 4;
   const plan = o.plan || phrasePlan(phraseIndex, isChorus, r);
@@ -143,7 +156,11 @@ export function realizePhrase(o) {
         if (c) {
           const tones = pickTones(c.root, c.q, chordOct);
           const near = tones.reduce((a, x) => (Math.abs(x - midi) < Math.abs(a - midi) ? x : a), midi);
-          if (Math.abs(near - midi) <= 4) midi = near;
+          // snap：强拍把旋律音拉向和弦音的最大距离（半音）。默认 4（大三度）。
+          // 4 对"逐小节循环的短动机"没问题（拉一下反而更像在和声里），
+          // 但对 2 小节动机 + 移调发展会**吃掉整个移调**：实测 up2 的整段
+          // 被吸附拉低了 4 个半音，于是"陈述结尾"和"发展开头"差了 12 个半音。
+          if (Math.abs(near - midi) <= snap) midi = near;
         }
       }
 
