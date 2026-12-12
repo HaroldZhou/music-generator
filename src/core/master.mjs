@@ -110,7 +110,7 @@ function applyEq(L, R, sr, eq) {
  * 立体声联动压缩（feed-forward，峰值检测 + 软拐点）。
  * 立体声联动是硬要求：左右独立压缩会把居中声部推到一边，声像会晃。
  */
-function compress(L, R, sr, cfg) {
+export function compress(L, R, sr, cfg) {
   const thrDb = cfg.threshold != null ? cfg.threshold : -20;
   const ratio = cfg.ratio != null ? cfg.ratio : 2;
   const kneeDb = cfg.kneeDb != null ? cfg.kneeDb : 6;

@@ -433,6 +433,7 @@ v1.18 刚重写过，规则写得很细，这里只列验收口径（细节见 `
 | 低音 | 跟底鼓起音 | ✅ v1.24（jrock） | `jrock.mjs` 贝斯段 |
 | 织体 | 密度曲线（度量 + 目标区间） | ✅ v1.24 | `tools/analyze_density.mjs` |
 | 制作 | 母带参数自动搜索 | ✅ v1.25 | `tools/search_master.mjs` |
+| 制作 | music bus 独立处理 | ✅ v1.28 | `mixCfg.musicBus` + `renderer` |
 | 织体 | 对位 / 副旋律 | ⚠ v1.26（仅副歌） | `jrock.mjs` 对位层一节 |
 | 节奏 | BPM 影响 subdivision | ✅ v1.22 | `theory.sixteenthsOk` |
 | 节奏 | 鼓组型 | ⚠ 2 套 | `jrock.KICK` / `GTR` |

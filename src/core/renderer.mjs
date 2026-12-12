@@ -7,7 +7,7 @@
 import { INSTRUMENTS, MIX } from '../config/instruments.mjs';
 import { renderNote } from './voice.mjs';
 import { processReverb } from './reverb.mjs';
-import { master } from './master.mjs';
+import { master, compress } from './master.mjs';
 import { applyPhrasing } from '../composer/phrasing.mjs';
 import { measureSections, buildGainPoints, applyGainCurve } from './automation.mjs';
 
@@ -82,6 +82,19 @@ export function renderScore(score, opts) {
   // sidechain：被让路的声部单独渲一条总线，之后按底鼓起音把它的电平压下去再合并。
   // 底鼓和贝斯的基频都在 70–120Hz，撞在一起就"发闷"；业界做法不是把贝斯整体调小
   // 或高通削薄（那会丢能量），而是在底鼓落下的瞬间让贝斯退 2–3dB，鼓一过立刻回来。
+  // music bus（v1.28，M20）：除鼓和"被侧链让路的贝斯"之外的所有声部走一条独立母线，
+  // 母线级做一次温和的 glue 压缩 + 电平修剪，再并入主输出。
+  //
+  // 为什么需要：现在所有非鼓声部直接加进 out，等于"吉他和钢琴、pad、弦乐共用一条
+  // 没有任何处理的线"。真实混音里 music bus 是一级独立处理——它的作用是让
+  // 键盘/吉他/弦乐作为一个整体被压住（glue），而不是跟鼓挤在总线上被同一个压缩器处理。
+  //
+  // 注意 glue 的参数必须"慢起、低比"：attack 30ms 让瞬态过去，ratio 1.8 只做咬合。
+  // 用快起高比会把钢琴的起音压平，那正是 v1.12 花很大力气才避免的事。
+  const musicCfg = mixCfg.musicBus;
+  const musicBus = musicCfg ? [new Float32Array(total), new Float32Array(total)] : null;
+  const musicSend = musicCfg ? [new Float32Array(total), new Float32Array(total)] : null;
+
   const sc = score.sidechain;
   const duckBus = sc ? [new Float32Array(total), new Float32Array(total)] : null;
   const duckSend = sc ? [new Float32Array(total), new Float32Array(total)] : null;
@@ -96,6 +109,8 @@ export function renderScore(score, opts) {
       busCtx = { sr, total, lib: opts.library, out: duckBus, send: duckSend };
     } else if (drumSend && isDrum(n)) {
       busCtx = { sr, total, lib: opts.library, out: drumBus || bufFor(stemKeyOf(n)), send: drumSend };
+    } else if (musicBus && !isDrum(n)) {
+      busCtx = { sr, total, lib: opts.library, out: musicBus, send: musicSend };
     } else if (stemBuf) {
       busCtx = { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send };
     }
@@ -136,6 +151,19 @@ export function renderScore(score, opts) {
       else { out[0][i] += l; out[1][i] += r; }
       send[0][i] += duckSend[0][i] * g;
       send[1][i] += duckSend[1][i] * g;
+    }
+  }
+
+  // music bus：先 glue 压缩，再按 gain 修剪，最后并入主输出。
+  // 顺序不能反——先修剪再压缩，压缩器看到的电平就不是设计电平了。
+  if (musicBus) {
+    if (musicCfg.glue) compress(musicBus[0], musicBus[1], sr, musicCfg.glue);
+    const g = musicCfg.gain != null ? musicCfg.gain : 1;
+    for (let i = 0; i < total; i++) {
+      out[0][i] += musicBus[0][i] * g;
+      out[1][i] += musicBus[1][i] * g;
+      send[0][i] += musicSend[0][i] * g;
+      send[1][i] += musicSend[1][i] * g;
     }
   }
 
