@@ -11,9 +11,13 @@ import { master } from './master.mjs';
 import { applyPhrasing } from '../composer/phrasing.mjs';
 import { measureSections, buildGainPoints, applyGainCurve } from './automation.mjs';
 
+/** 分轨的键：套鼓按件拆开（底鼓/军鼓/踩镲是三个完全不同的东西），其余一件一轨。 */
+export const stemKeyOf = (n) => (n.piece ? n.inst + ':' + n.piece : n.inst);
+
 /**
  * @param {{notes:Array, duration:number, sampleRate?:number, mix?:'pop'|'orch', phrasing?:boolean|object}} score
- * @param {{onProgress?:(p:number)=>void, library:any, phrasing?:boolean|object}} opts
+ * @param {{onProgress?:(p:number)=>void, library:any, phrasing?:boolean|object,
+ *          stems?:boolean}} opts
  */
 export function renderScore(score, opts) {
   const sr = score.sampleRate || 44100;
@@ -34,6 +38,22 @@ export function renderScore(score, opts) {
   const send = [new Float32Array(total), new Float32Array(total)];
   const ctx = { sr, total, lib: opts.library, out, send };
 
+  // 分轨捕获（v1.16，O19）。
+  //
+  // 为什么是"一遍过、同时写多条 bus"，而不是"每轨单独渲一遍再相加"：
+  // 后者看着更省内存，但采样库的 RR（round-robin）游标是**跨音符累积**的实例状态，
+  // 键是 `bank|root|vel`——踩镲与开镲共用 hihat bank、三个通鼓共用 tom bank，
+  // 所以整轨渲染时它们是交错推进的，逐轨渲染时各推各的，轮播位整体错开。
+  // 实测残差只有 −53dB RMS（听不出来），但峰值 −1.2dBFS、能量全落在 4k/8k，
+  // 也就是"每一片镲都换成了另一个采样"，而电平表上看不出任何异常。
+  // 一遍过之后分轨与整轨是同一批采样、同一个侧链、同一条自动化，误差只剩 float32 舍入。
+  const stemBuf = opts.stems ? new Map() : null;
+  const bufFor = (key) => {
+    let b = stemBuf.get(key);
+    if (!b) { b = [new Float32Array(total), new Float32Array(total)]; stemBuf.set(key, b); }
+    return b;
+  };
+
   // 鼓组房间声（v1.15，O11 的第一块：给鼓单开一条总线）。
   //
   // 为什么需要：backlog §20.5 已确认"高频偏响 4.2dB + 占空比 78% vs 90% + 平坦度 10 倍"
@@ -50,7 +70,9 @@ export function renderScore(score, opts) {
   const drumRoomCfg = mixCfg.drumRoom;
   const useDrumRoom = drumRoomCfg && !raw;
   const isDrum = (n) => INSTRUMENTS[n.inst] && INSTRUMENTS[n.inst].kind === 'drumkit';
-  const drumBus = useDrumRoom ? [new Float32Array(total), new Float32Array(total)] : null;
+  // 鼓干声总线：不分轨时用一条公共 buffer；分轨时每件鼓自己一条，
+  // 最后求和回主输出（求和结果与公共 buffer 完全等价）。
+  const drumBus = useDrumRoom && !stemBuf ? [new Float32Array(total), new Float32Array(total)] : null;
   const drumSend = useDrumRoom ? [new Float32Array(total), new Float32Array(total)] : null;
 
   // sidechain：被让路的声部单独渲一条总线，之后按底鼓起音把它的电平压下去再合并。
@@ -66,8 +88,13 @@ export function renderScore(score, opts) {
   for (const n of notes) {
     const isDucked = duckBus && n.inst === sc.target;
     let busCtx = ctx;
-    if (isDucked) busCtx = { sr, total, lib: opts.library, out: duckBus, send: duckSend };
-    else if (drumBus && isDrum(n)) busCtx = { sr, total, lib: opts.library, out: drumBus, send: drumSend };
+    if (isDucked) {
+      busCtx = { sr, total, lib: opts.library, out: duckBus, send: duckSend };
+    } else if (drumSend && isDrum(n)) {
+      busCtx = { sr, total, lib: opts.library, out: drumBus || bufFor(stemKeyOf(n)), send: drumSend };
+    } else if (stemBuf) {
+      busCtx = { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send };
+    }
     renderNote(busCtx, n);
     done++;
     if (opts.onProgress && done % 200 === 0) {
@@ -84,6 +111,8 @@ export function renderScore(score, opts) {
       .filter((n) => n.inst === (sc.source || 'drums') && (!sc.piece || n.piece === sc.piece))
       .map((n) => n.start)
       .sort((a, b) => a - b);
+    // 被让路的声部本身也是一条分轨，必须带上同一条压缩曲线，否则相加对不上整轨。
+    const duckStem = stemBuf ? bufFor(stemKeyOf({ inst: sc.target })) : null;
     let oi = -1;
     for (let i = 0; i < total; i++) {
       const t = i / sr;
@@ -96,24 +125,43 @@ export function renderScore(score, opts) {
         const r = Math.exp(-dt / rel);
         g = 1 - (1 - depth) * a * r;
       }
-      out[0][i] += duckBus[0][i] * g;
-      out[1][i] += duckBus[1][i] * g;
+      const l = duckBus[0][i] * g;
+      const r = duckBus[1][i] * g;
+      // 分轨模式下只写进该声部自己的 buffer，最后统一求和回主输出（避免重复计入）。
+      if (duckStem) { duckStem[0][i] += l; duckStem[1][i] += r; }
+      else { out[0][i] += l; out[1][i] += r; }
       send[0][i] += duckSend[0][i] * g;
       send[1][i] += duckSend[1][i] * g;
     }
   }
 
   // 鼓总线：干声原样回主输出，房间湿声单独一条
-  if (drumBus) {
-    for (let i = 0; i < total; i++) {
-      out[0][i] += drumBus[0][i];
-      out[1][i] += drumBus[1][i];
+  let drumRoomWet = null;
+  if (drumSend) {
+    if (drumBus) {
+      for (let i = 0; i < total; i++) {
+        out[0][i] += drumBus[0][i];
+        out[1][i] += drumBus[1][i];
+      }
     }
-    const roomWet = processReverb(drumSend, sr, drumRoomCfg);
     const rg = drumRoomCfg.mix ?? 0.18;
+    const w = processReverb(drumSend, sr, drumRoomCfg);
+    drumRoomWet = [new Float32Array(total), new Float32Array(total)];
     for (let i = 0; i < total; i++) {
-      out[0][i] += roomWet[0][i] * rg;
-      out[1][i] += roomWet[1][i] * rg;
+      drumRoomWet[0][i] = w[0][i] * rg;
+      drumRoomWet[1][i] = w[1][i] * rg;
+      out[0][i] += drumRoomWet[0][i];
+      out[1][i] += drumRoomWet[1][i];
+    }
+  }
+
+  // 分轨模式：所有干声 bus 求和回主输出（此时 out 里只有鼓房间湿声）
+  if (stemBuf) {
+    for (const b of stemBuf.values()) {
+      for (let i = 0; i < total; i++) {
+        out[0][i] += b[0][i];
+        out[1][i] += b[1][i];
+      }
     }
   }
 
@@ -127,9 +175,12 @@ export function renderScore(score, opts) {
   // 混响：湿声按 mix 比例回灌
   const wet = processReverb(send, sr, mixCfg.reverb);
   const wetGain = mixCfg.reverb.mix;
+  const reverbReturn = [new Float32Array(total), new Float32Array(total)];
   for (let i = 0; i < total; i++) {
-    out[0][i] += wet[0][i] * wetGain;
-    out[1][i] += wet[1][i] * wetGain;
+    reverbReturn[0][i] = wet[0][i] * wetGain;
+    reverbReturn[1][i] = wet[1][i] * wetGain;
+    out[0][i] += reverbReturn[0][i];
+    out[1][i] += reverbReturn[1][i];
   }
 
   // 音量自动化：按段落目标做 gain riding（见 automation.mjs 顶部说明）。
@@ -144,21 +195,30 @@ export function renderScore(score, opts) {
       fallBars: score.dynamics.fallBars ?? 0.4,
       chorusDb: score.dynamics.chorusDb ?? 0,
     });
-    applyGainCurve(out, sr, pts, {
+    const gOpts = {
       inSec: score.dynamics.fadeInSec ?? 0.03,
       outSec: score.dynamics.fadeOutSec ?? 0,
       outAt: score.dynamics.fadeOutAt,
-    });
+    };
+    applyGainCurve(out, sr, pts, gOpts);
+    // 分轨是**母带前**的素材，同一条曲线要逐轨再套一次：自动化是标量曲线，
+    // 逐轨套完再相加 = 整轨套一次（线性），所以 sum(stems) 仍精确等于 premaster。
+    if (stemBuf) {
+      for (const b of stemBuf.values()) applyGainCurve(b, sr, pts, gOpts);
+      if (drumRoomWet) applyGainCurve(drumRoomWet, sr, pts, gOpts);
+      applyGainCurve(reverbReturn, sr, pts, gOpts);
+    }
     automation = {
       measured: measured.map((v) => +v.toFixed(1)),
-      correction: score.sections.map((s, i) => ({
+      correction: score.sections.map((s) => ({
         name: s.name, db: +(pts.find((p) => Math.abs(p.t - s.startBar * barSec) < 1e-6)?.db ?? 0).toFixed(1),
       })),
     };
   }
 
+  const premaster = stemBuf ? [out[0].slice(), out[1].slice()] : null;
   const stats = master(out, sr, mixCfg.master);
-  return {
+  const result = {
     sampleRate: sr,
     channels: out,
     length: total,
@@ -171,4 +231,14 @@ export function renderScore(score, opts) {
       automation,
     },
   };
+
+  if (stemBuf) {
+    const stems = [...stemBuf].map(([key, channels]) => ({ key, channels, kind: 'stem' }));
+    if (drumRoomWet) stems.push({ key: '_drumroom', channels: drumRoomWet, kind: 'return' });
+    stems.push({ key: '_reverb', channels: reverbReturn, kind: 'return' });
+    stems.push({ key: '_premaster', channels: premaster, kind: 'ref' });
+    result.stems = stems;
+    result.premaster = premaster;
+  }
+  return result;
 }

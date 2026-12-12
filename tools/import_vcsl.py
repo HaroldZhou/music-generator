@@ -30,6 +30,11 @@ PLAN = [
     ('Membranophones/Struck Membranophones/Bass Drum 1', 'bassdrum', 3.0, True, None),
     ('Idiophones/Struck Idiophones/Hi-Hat Cymbal', 'hihat', 2.0, True, None),
     ('Idiophones/Struck Idiophones/Suspended Cymbal 1', 'cymbal', 6.0, False, lambda n: '_hit' in n),
+    # v1.16（O14）：crash 原来借的是 Suspended Cymbal 1 的 plain 击打（质心 654Hz，
+    # 实为铜锣），改用 Clash Cymbals 1（两片对击，质心 8217）；ride 用 Suspended Cymbal 2 的 bell。
+    # 裁到 3.5s / 3.0s：配 instruments.mjs 里 crash 的 maxLen 3.0，留 0.5s 余量。
+    ('Idiophones/Struck Idiophones/Clash Cymbals 1', 'crash', 3.5, False, lambda n: '_short' not in n),
+    ('Idiophones/Struck Idiophones/Suspended Cymbal 2', 'ride', 3.0, False, lambda n: 'hit_bell' in n),
     ('Idiophones/Struck Idiophones/Glockenspiel', 'glock', 4.0, True, None),
     ('Idiophones/Struck Idiophones/Xylophone/Hard Mallets', 'xyl', 3.0, True, None),
     ('Idiophones/Struck Idiophones/Tubular Bells 1', 'tubbell', 8.0, True, None),

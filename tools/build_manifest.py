@@ -67,6 +67,14 @@ BANKS = [
     ('kick', 'vcsl/bassdrum', 'fixed'),
     ('hihat', 'vcsl/hihat', 'fixed'),
     ('cymbal', 'vcsl/cymbal', 'fixed'),
+    # v1.16（O14）：原来的 crash 用的是 susCymb1 的 plain 单次击打，
+    # 实测质心 654Hz、52% 能量在 1k、41% 在 500Hz —— 那是一件**大吊镲/铜锣**，
+    # 不是 crash。换成 VCSL Clash Cymbals 1（两片对击，质心 8217、8k 24%、16k 44%）。
+    ('crash', 'vcsl/crash', 'fixed'),
+    # ride：原来的 ride 借的是 susCymb1 的 bell（质心 4068、衰减 0.97s），
+    # 换成 susCymb2 的 bell（质心 5186、4k 37%、8k 31%、衰减 0.18s）——
+    # 更短更亮，"叮"的定位感更清楚，才像 ride 的镲帽而不是敲钟。
+    ('ride', 'vcsl/ride', 'fixed'),
     ('tamb', 'vcsl/tamb', 'fixed'),
     ('shaker', 'vcsl/shaker', 'fixed'),
     ('claves', 'vcsl/claves', 'fixed'),

@@ -90,9 +90,42 @@ export function decodeWav(buf) {
  * @returns {Uint8Array}
  */
 export function encodeWav16(audio, dither = 0.5) {
+  return encodeWavPcm(audio, 16, dither);
+}
+
+/**
+ * 写 24bit PCM WAV。分轨导出用这个而不是 16bit，理由有两条：
+ *  1. 分轨在 DAW 里还要再过一遍 EQ/压缩，16bit 的 −96dB 底噪会被抬上来；
+ *  2. 分轨是**母带前**的素材，峰值可能超过 1.0（母带限幅器还没介入），
+ *     24bit 仍然会削，但至少不会因为量化把弱奏段落的细节吃掉。
+ * 抖动默认关闭：24bit 的量化台阶在 −144dB，落盘时加抖动只是白送噪声。
+ *
+ * @param {AudioData} audio
+ * @param {number} [dither] 抖动幅度（LSB），0 关闭
+ * @returns {Uint8Array}
+ */
+export function encodeWav24(audio, dither = 0) {
+  return encodeWavPcm(audio, 24, dither);
+}
+
+/**
+ * 写 32bit float WAV（IEEE float，format=3）。分轨导出用这个。
+ *
+ * 为什么不是 24bit 定点：分轨是**母带前**的素材，母带限幅器还没介入。
+ * 实测 jrock 的底鼓分轨峰值 +8.2dBFS、贝斯 +7.0dBFS，写成 24bit 会直接削平——
+ * 落盘再求和与 _premaster 的残差从 −153dB 变成 −36dB，峰值差 +3.9dB，
+ * 也就是"导出的分轨和你在引擎里听到的不是同一个东西"。
+ * float32 没有削波概念（±1 之外照样存），也没有量化底噪，而且与引擎内部的
+ * Float32Array 是逐位相同的表示，导出来再读回去不会有任何损失。
+ * 主流 DAW（Reaper/Logic/Cubase/Ableton/FL/Studio One）都直接吃 32bit float WAV。
+ *
+ * @param {AudioData} audio
+ * @returns {Uint8Array}
+ */
+export function encodeWavF32(audio) {
   const ch = audio.channels.length;
   const frames = audio.length;
-  const dataBytes = frames * ch * 2;
+  const dataBytes = frames * ch * 4;
   const buf = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(buf);
   const str = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
@@ -102,12 +135,48 @@ export function encodeWav16(audio, dither = 0.5) {
   str(8, 'WAVE');
   str(12, 'fmt ');
   view.setUint32(16, 16, true);
+  view.setUint16(20, 3, true);            // IEEE float
+  view.setUint16(22, ch, true);
+  view.setUint32(24, audio.sampleRate, true);
+  view.setUint32(28, audio.sampleRate * ch * 4, true);
+  view.setUint16(32, ch * 4, true);
+  view.setUint16(34, 32, true);
+  str(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let o = 44;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < ch; c++) {
+      view.setFloat32(o, audio.channels[c][i], true);
+      o += 4;
+    }
+  }
+  return new Uint8Array(buf);
+}
+
+/** 统一出口：按位深走同一套 RIFF 头，避免 16/24bit 的头各写一份写歪。 */
+function encodeWavPcm(audio, bits, dither) {
+  const ch = audio.channels.length;
+  const frames = audio.length;
+  const bytesPer = bits >> 3;
+  const dataBytes = frames * ch * bytesPer;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const str = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  const blockAlign = ch * bytesPer;
+  const full = bits === 16 ? 32768 : 8388608;
+
+  str(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);            // PCM
   view.setUint16(22, ch, true);
   view.setUint32(24, audio.sampleRate, true);
-  view.setUint32(28, audio.sampleRate * ch * 2, true);
-  view.setUint16(32, ch * 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, audio.sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bits, true);
   str(36, 'data');
   view.setUint32(40, dataBytes, true);
 
@@ -115,10 +184,19 @@ export function encodeWav16(audio, dither = 0.5) {
   for (let i = 0; i < frames; i++) {
     for (let c = 0; c < ch; c++) {
       let v = audio.channels[c][i];
-      if (dither > 0) v += (Math.random() - Math.random()) * (dither / 32768);
+      if (dither > 0) v += (Math.random() - Math.random()) * (dither / full);
       v = v > 1 ? 1 : (v < -1 ? -1 : v);
-      view.setInt16(o, Math.round(v * 32767), true);
-      o += 2;
+      const s = Math.round(v * (full - 1));
+      if (bits === 16) {
+        view.setInt16(o, s, true);
+        o += 2;
+      } else {
+        // 24bit 小端三字节：负数的补码高位靠 >>> 自然带出 0xFF
+        view.setUint8(o, s & 0xff);
+        view.setUint8(o + 1, (s >> 8) & 0xff);
+        view.setUint8(o + 2, (s >> 16) & 0xff);
+        o += 3;
+      }
     }
   }
   return new Uint8Array(buf);

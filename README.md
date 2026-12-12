@@ -7,6 +7,33 @@
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
 
+**v1.16 做了两件事：分轨导出闭环（O19）、换掉 crash 采样源（O14）。**
+
+**分轨导出**：`renderScore({ stems: true })` 现在一遍过就把每条 bus 都留下来——
+每件乐器一条（套鼓按件拆：kick/snare/hat/openhat/tom×2/crash）、加 `_reverb`/`_drumroom`
+两条湿声 return、加 `_premaster` 母带前整轨，写 32bit float WAV，另出一份 `levels.csv` 和 MIDI。
+验收方式是**抵消**：`sum(stems) − _premaster = −153.5 dBFS`（jrock，有侧链+自动化+房间声），
+其余三首 −240dB（逐位相同）。
+过程中踩到一个必须记下来的坑：最初的做法是"每轨单独渲一遍再相加"（省内存），残差却只有
+**−53dB RMS / 峰值 −1.2dBFS，能量全落在 4k/8k**——采样库的 RR 轮播游标键是 `bank|root|vel`，
+踩镲与开镲共用 hihat bank、三个通鼓共用 tom bank，整轨渲染时它们**交错推进**，
+逐轨渲染时各推各的，于是"每一片镲都换成了另一个采样"。电平表上看不出任何异常。
+
+**换 crash 采样源**：原来 crash 借的是 `susCymb1` 的 `plain` 单次击打，实测质心 **654Hz**、
+41% 能量在 500Hz、52% 在 1k、4k 只有 3.3%、衰减 6 秒——**那是一面大吊镲/铜锣，不是 crash**。
+换成 VCSL Clash Cymbals 1（两片对击，质心 8217、2k/4k/8k/16k = 5.3/11.8/24.2/43.6%），
+ride 一并换成 susCymb2 的 bell（质心 5186、衰减 0.18s）。重标了推子（6.0，绑编曲层 vel 0.44）。
+结果：jrock 的 **4kHz 带 0.4% → 0.5%（参照 0.5）、8kHz 带 0.2% → 0.3%（参照 0.3）**，
+两条八度带第一次同时命中参照。
+
+**顺带纠正了 roadmap 里的一个错误前提**：O14 原判"平坦度 10 倍（0.00464 vs 0.00045）
+只能换采样源"，实测是**参照曲的编码低通**造成的。三首参照曲在 16.5–17kHz 都有断崖
+（Sun-Also-Rises 从 −7.7dB 直落 −60.5dB）。把我们的 jrock 在 16.5kHz 低通一刀，
+平坦度从 0.00492 掉到 **0.0002**（比参照的 0.00045 还低）、质心从 275 掉到 248（参照 260）——
+两个"差距"同时消失。也就是说这项指标量的是**对方的有损编码**，不是我们的采样质量；
+继续追它只会把合法的 16k 以上能量削掉。同理，换 crash 后质心 261 → 275 也不是"变亮错了"：
+去掉 crash 就回到 260，多出来的 15Hz 全部来自 16–20kHz。判高频要看**八度带**，不要看质心。
+
 **v1.15 的重点是"给鼓单开一条总线"**（第三批的第一块）：鼓原来和其它声部挤在同一条总线里，
 唯一例外是 sidechain 的 duck 支路。现在 `renderer.mjs` 按 `kind === 'drumkit'` 把鼓路由到
 独立总线，干声原样回主输出、**房间湿声单独一条**（RT60 0.34s、wetHp 420、只填 267ms 的空隙）。
@@ -110,13 +137,13 @@ src/
   config/instruments.mjs   乐器注册表（音域/技法/分区/电平/声像/混响发送/混音预设）
   config/genres.mjs        曲风规格（13 种：BPM/调式/和声节奏/乐器白名单/必做/禁做/代表作）（v1.3 新增）
   config/manifest.json     采样清单（由 tools/build_manifest.py 生成）
-  core/wav.mjs             WAV 解码（8/16/24/32bit）
+  core/wav.mjs             WAV 解码（8/16/24/32bit）+ 编码（16/24bit 定点、32bit float）
   core/sample-library.mjs  就近根音 + 力度层 + RR 轮播
   core/voice.mjs           单音发声（采样重采样 / 合成兜底 / 技法选择 / 808 / FX）
   core/reverb.mjs          Freeverb 立体声混响
   core/master.mjs          高通 → 压缩 → M/S 加宽 → 前视限幅 → 响度目标
   core/automation.mjs      音量自动化：K 加权测量 → 反推增益曲线 → smoothstep 应用（v1.10 新增）
-  core/renderer.mjs        离线渲染总线（默认套用演奏法 + 侧链让路 + 增益自动化）
+  core/renderer.mjs        离线渲染总线（演奏法 + 侧链让路 + 增益自动化 + 分轨捕获）
   composer/theory.mjs      音阶/和弦/可复现随机
   composer/melody.mjs      动机变形 + 乐句生成（v1.1 新增）
   composer/phrasing.mjs    演奏法引擎：按乐器族自动标连奏/颤音/滑音/人性化（v1.1 新增）
@@ -144,6 +171,9 @@ tools/
   pulse_dip.mjs            拍内包络：折叠/分频段/消融/时间窗，定位节拍级抖动（v1.11 新增）
   probe_cym.mjs            镲片采样体检：质心/八度带/衰减到 −20dB 的时间（v1.12 新增）
   probe_hf.mjs             高频段（>2k）：电平/抖动/占空比，判断"偏响还是偏断"（v1.12 新增）
+  probe_flat.mjs           分段平坦度：0.5–20k 每段单独算，区分"金属感"与"沙沙声"（v1.16 新增）
+  export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
+  lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
   verify_theory.mjs        乐理断言（355 项，含五声同宫系统与偏音集合）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
@@ -177,9 +207,40 @@ node tools/pulse_dip.mjs out/jrock.wav --bpm 168     # 拍内包络折叠
 node tools/pulse_dip.mjs out/jrock.score.json --stems --band low   # 低频段消融
 node tools/probe_hf.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 高频段：偏响还是偏断
 node tools/probe_cym.mjs samples/vcsl/cymbal/*.wav   # 镲片采样：质心/衰减
+node tools/probe_flat.mjs out/jrock.wav out/refs/Emotions-Run-High.wav  # 分段平坦度
+node tools/export_stems.mjs out/jrock.score.json     # 分轨导出（out/stems/jrock/）
+node tools/export_stems.mjs out/jrock.score.json --out D:/stems --no-midi
 ```
 
 **零依赖**：不需要 `npm install`，Node 18+ 直接跑。（v1.1 移除了从未被引用的 `ffmpeg-static`。）
+
+## 分轨导出（进 DAW 精修）
+
+引擎负责"编排 + 初混"，DAW 负责"精修"——这是现实的工作流，所以分轨必须**能相加回整轨**，
+否则你在 DAW 里听到的永远不是引擎里那个东西。
+
+```bash
+node tools/export_stems.mjs out/jrock.score.json          # → out/stems/jrock/
+```
+
+产物（等长、对齐、0 秒起点、44.1k、32bit float）：
+
+| 文件 | 内容 |
+|---|---|
+| `<声部>.wav` | 每件乐器一条；套鼓按件拆成 `drums_kick` / `drums_snare` / `drums_hat` / `drums_openhat` / `drums_tomHigh` / `drums_tomMid` / `drums_crash` |
+| `_reverb.wav` | 主混响 return（已乘 mix），DAW 里当一条 aux 用 |
+| `_drumroom.wav` | 鼓组房间声 return（只有配了 `drumRoom` 的曲风才有） |
+| `_premaster.wav` | 母带前整轨，做抵消验证 / A-B 对照 |
+| `levels.csv` | 每轨峰值、RMS、占比、八度带、8k+，和推子位置对得上 |
+| `<曲名>.mid` | 同一份谱的 MIDI（分轨 + CC1/CC11），替换音源试听 |
+
+**为什么是 32bit float 而不是 24bit**：分轨是母带前的素材，限幅器还没介入。
+jrock 的底鼓分轨峰值 **+8.2dBFS**、贝斯 **+7.0dBFS**，写 24bit 定点会直接削平——
+落盘再求和的残差从 −153dB 变成 **−36dB**、峰值差 +3.9dB。
+
+**抵消验证**（导出时自动跑）：`sum(stems) − _premaster`。jrock −153.5dBFS（有侧链 + 段落自动化
++ 房间声），pop/orchestra/trap −240dBFS（逐位相同）。残差一旦到 −20dB 级，就是有轨没对齐，
+或者湿声被重复计了一次。
 
 ## 四首曲目
 

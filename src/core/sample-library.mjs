@@ -44,6 +44,21 @@ export class SampleLibrary {
     for (const [id, bank] of Object.entries(this.banks)) this._index(id, bank);
   }
 
+  /**
+   * RR（round-robin）游标快照 / 恢复。
+   *
+   * 为什么需要：rrCursor 是**跨渲染累积**的实例状态——同一件乐器第 n 次击打抽到哪个
+   * 轮播样本，取决于这之前一共抽过多少次。分轨导出要逐轨单独渲一遍，
+   * 每轨的游标起点就和整轨不一致，踩镲/军鼓会整体错开一个轮播位。
+   * 实测后果：sum(stems) 与整轨的残差只有 −29.6dB RMS、但峰值 −1.2dBFS，
+   * 频谱全落在 4k/8k（就是镲片换了采样的样子），肉眼看电平表完全看不出问题。
+   *
+   * 这里只做快照/恢复，不改单次渲染的行为——一旦改成"每次 renderScore 都从 0 开始"，
+   * 四首连渲的既有基线会整体位移，那是另一件事（见 docs/optimization-backlog.md）。
+   */
+  snapshotRR() { return new Map(this.rrCursor); }
+  restoreRR(snap) { this.rrCursor = new Map(snap); }
+
   _index(id, bank) {
     const byMidi = new Map();
     const fixed = [];

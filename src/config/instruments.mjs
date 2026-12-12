@@ -410,14 +410,26 @@ const DRUMS = {
       tomLow: { bank: 'tom',    gain: 0.95, pan: -0.22, send: 0.14, tune: -10, maxLen: 0.55 },
       tomMid: { bank: 'tom',    gain: 0.92, pan: 0.02,  send: 0.14, tune: -5, maxLen: 0.55 },
       tomHigh:{ bank: 'tom',    gain: 0.90, pan: 0.22,  send: 0.14, tune: 0, maxLen: 0.55 },
-      // 'plain' = 只要 f/fff/mp/pp 这四次单次击打，不要 bell/stick 奏法
-      crash:  { bank: 'cymbal', gain: 0.90, pan: -0.3,  send: 0.22, tune: 0, variant: 'plain' },
-      // ride：用 cymbal 的 bell 变体（敲钟位置），不是真正的 ride 镲片，但音色对得上。
-      // 实测 bell 层质心 3191–4068Hz、4k 有 52–74% 能量、衰减 0.97s（pp 层）——
-      // 这正是闭镲（0.09s）填不满 8 分音符空隙时缺的那条"高频连续线"。
-      // backlog §20.1 曾判定"ride 物理上走不通"，那条结论只对 plain 变体成立，这里更正。
-      // 编曲层目前还没用它，属于"能力已备、尚未启用"。
-      ride:   { bank: 'cymbal', gain: 0.72, pan: 0.3,   send: 0.18, tune: 7, variant: 'bell' },
+      // v1.16（O14）：原来的 crash 借的是 cymbal bank 的 'plain' 单次击打。
+      // 实测那件采样质心 654Hz、41% 能量在 500Hz、52% 在 1k、4k 只有 3.3%，
+      // 6 秒衰减 —— 那是一面**大吊镲/铜锣**，不是 crash。整首歌的 4k 以上
+      // 因此只有踩镲一个来源，"crash 落下去反而更暗"就是这么来的。
+      // 换成 VCSL Clash Cymbals 1（两片对击）：质心 8217、2k/4k/8k/16k 分别
+      // 5.3/11.8/24.2/43.6%，衰减到 −20dB 只要 0.57s，是真正的 crash。
+      // maxLen 3.0s：采样本体 8.5s，但 2.5s 之后已经在 −50dB 以下，
+      // 留全长度只会让三下 crash 的尾巴糊在一起（截断处有 15ms 淡出，不会咔）。
+      // gain 6.0 不是"手感"是量出来的：calib 已把每层峰值拉到 0.70，编曲层给 crash 的
+      // 力度是 0.44（pow(0.44,1.1)=0.40），于是 0.90 的推子只有 −13.4dBFS 峰值——
+      // 比军鼓低 17dB、比整轨峰值低 25dB，落在混音里等于没敲。
+      // 拉到 6.0 后单次击打峰值 ≈ +3dBFS（与军鼓齐平、比整轨峰值低 9dB），
+      // 这才是摇滚里"镲一落、段落就换气"的电平关系。
+      // 注意这个推子绑定了编曲层的力度：如果以后把 crash 的 vel 从 0.44 提到 0.8
+      // （音乐上更合理，会抽到 ff 层），要按 (0.8/0.44)^1.1 ≈ 1.95 倍反向收回来。
+      crash:  { bank: 'crash',  gain: 6.00, pan: -0.3,  send: 0.22, tune: 0, maxLen: 3.0 },
+      // ride：换成 susCymb2 的 bell（质心 5186、4k 37%、8k 31%、衰减 0.18s）。
+      // 比原来 susCymb1 bell（质心 4068、衰减 0.97s）更短更亮，镲帽的定位更清楚。
+      // 编曲层仍未启用（见 backlog §20.1 与 O11 的"主歌偏暗"结论）。
+      ride:   { bank: 'ride',   gain: 0.72, pan: 0.3,   send: 0.18, tune: 0, variant: 'bell' },
       perc:   { bank: 'tamb',   gain: 0.60, pan: 0.26,  send: 0.16, tune: 0, maxLen: 0.8 },
     },
     note: 'VCSL Kick/Snare/Tom/HiHat/Cymbal + Tambourine',
