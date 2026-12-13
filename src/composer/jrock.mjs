@@ -137,18 +137,22 @@ const JR_PLANS = {
  * 目标值参照实测：原来 intro −44 / 主歌 −32 / 副歌 −23.7 / 间奏 −33，
  * 段落跨度 20dB，而参照曲的 p10–p95 只有 10 LU。这里收到 10dB。
  */
+// v1.35：整表收窄。实测（compare_arrangement）：参照曲的段落 RMS 起伏只有
+// **1.2dB**，我们是 **5.5dB** —— 我们用"音量"做段落对比，参照用"编排密度"。
+// 音量忽大忽小的直接听感是"每段都像换了个音量档"，而不是"编曲在推进"。
+// 现在把落差压到一半：音量只做 ±3dB 的微差，段落对比交给声部增减与密度。
 const DYNAMICS = {
-  intro: -10.0,    // 单把吉他，远远地给动机
-  verse1: -4.0,    // 全队进来
-  pre1: -2.5,      // 蓄力
+  intro: -5.5,     // 单把吉他，远远地给动机
+  verse1: -2.0,    // 全队进来
+  pre1: -1.0,      // 蓄力
   chorus1: 0,      // 开闸
-  inter: -5.0,     // 收
-  verse2: -3.5,
-  pre2: -2.5,
+  inter: -2.5,     // 收
+  verse2: -1.8,
+  pre2: -1.0,
   chorus2: 0,
-  bridge: -5.0,    // 再收
-  chorus3: 0.5,    // 最后一遍副歌，整首的最高点
-  outro: -11.0,
+  bridge: -2.8,    // 再收
+  chorus3: 0.2,    // 最后一遍副歌，整首的最高点
+  outro: -6.0,
 };
 
 const SECTIONS = [
@@ -183,12 +187,17 @@ const GTR = {
   // 主歌用带休止的切分 riff（不是均匀八分）——均匀八分会和旋律抢同一个节奏网格
   verse: [0, 0.75, 1.5, 2, 2.75, 3.5],
   pre: [0, 0.5, 1.5, 2, 2.5, 3.25],
-  chorus: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+  // v1.35：副歌吉他改成**长音强力和弦**（3 下），不再弹 8 个八分。
+  // 依据：compare_arrangement 实测我们的起音密度在 70%（第二遍副歌）冲到 17.9/s，
+  // 参照曲同一位置只有 7.6/s。原因就是这里——8 个位置 × 双轨 = 每小节 16 次起音。
+  // 摇滚的标准做法是"主歌闷音八分、副歌长音放开"，长音才有"墙"的感觉；
+  // 八分连击只会显得忙，不会显得大。
+  chorus: [0, 1.5, 2.5],
   // v1.14：chorus2/chorus3 之前**没有条目**，被 `GTR[role] || GTR.verse` 兜底到主歌的
   // 6 位置切分 riff —— 所以第二、三遍副歌的吉他和底鼓一直比第一遍稀疏（144 vs 192）。
   // 这不是艺术选择，是漏配置：副歌三遍应该用同一套节奏型，层次差异交给配器。
-  chorus2: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
-  chorus3: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+  chorus2: [0, 1.5, 2.5],
+  chorus3: [0, 1.5, 2.5],
   inter: [0, 0.5, 1.5, 2, 2.5, 3.5],
   bridge: [0, 2],
   outro: [0, 1, 2, 3],
@@ -525,7 +534,11 @@ export function composeJrock(opt = {}) {
       const gtrRoot = chordAtBeat(bt).root;
       const power = hook ? [gtrRoot, gtrRoot + 7, gtrRoot + 12] : [gtrRoot, gtrRoot + 7];
       const isDown = Math.abs(bt - Math.round(bt)) < 1e-6;
-      const dur = soloIntro ? bar * 0.42 : open ? beat * (isDown ? 0.62 : 0.42) : beat * 0.16;
+      // 副歌的强力和弦要撑住：原来 0.62/0.42 拍，改成长音（1.1/0.7 拍），
+      // 让三下之间真正"连起来"而不是三下短促的点。
+      const dur = soloIntro ? bar * 0.42
+        : open ? beat * (hook ? (isDown ? 1.1 : 0.7) : (isDown ? 0.62 : 0.42))
+        : beat * 0.16;
       // 过载之后谐波变多，同一力度下中频更顶；整体降一档让钢琴旋律还在前面
       const vel = (soloIntro ? 0.44 : open ? 0.50 : 0.38) * (isDown ? 1.0 : 0.88);
       // 主歌闷音（前级轻过载），副歌放开（过载拉满）—— 这是 J-Rock 的"开闸"手法。
@@ -588,7 +601,12 @@ export function composeJrock(opt = {}) {
       // M15（v1.24）：预副歌也用 16 分。原来只有副歌用 16 分，实测
       // 预副歌 57.5 音/小节 vs 主歌 53.5 —— 只差 7%，"蓄力"根本没有发生。
       // 预副歌的功能就是把密度推起来，16 分踩镲是最低成本的做法（不加乐器、不改配器表）。
-      const buildUp = hook || role === 'pre' || role === 'pre2';
+      // v1.35：副歌的踩镲密度**前移**。
+      // 实测参照曲的起音密度在 20% 处就到峰值（11.7/s），之后一路收敛到 7.4/s；
+      // 而我们是在 70% 处才冲到 17.7/s —— 越到后面越忙，听感是"越来越吵"而不是"越来越大"。
+      // 改法：第一、二遍副歌用 16 分（最密），最后一遍退回 8 分，
+      // 密度让位给音色（弦乐 + 开镲 + 高音区），这才是"最后一遍更宏大"的做法。
+      const buildUp = role === 'chorus' || role === 'pre' || role === 'pre2';
       const hatStep = buildUp && sixteenthsOk(tempo, spec.unit) ? 0.25 : 0.5;
       const hatN = Math.round(barBeats / hatStep);
       for (let k = 0; k < hatN; k++) {
