@@ -90,16 +90,39 @@ for (const p of P) {
 /* ---------- 2. 音程统计 ---------- */
 const allIv = P.flatMap((p) => p.iv);
 const absIv = allIv.map(Math.abs);
+// 分档口径（v1.33 修正）：级进 ≤2，小跳 3–5（三度/四度），大跳 ≥6（五度以上）。
+// 原来把 4 度（5 半音）算作"大跳"——那不符合听感：四度是最常用的表情音程，
+// 真正的"大跳"应该是五度及以上。改口径之后才能和 masterclass §1.1 的目标区间对上。
 const step = absIv.filter((v) => v <= 2).length;
-const skip = absIv.filter((v) => v > 2 && v <= 4).length;
-const leap = absIv.filter((v) => v > 4).length;
+const skip = absIv.filter((v) => v > 2 && v <= 5).length;
+const leap = absIv.filter((v) => v > 5).length;
 const rep = absIv.filter((v) => v === 0).length;
 const hist = {};
 for (const v of allIv) hist[v] = (hist[v] || 0) + 1;
 const topIv = Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 8);
 
+/* 跳进是否被反向级进填平（masterclass §1.2）
+ *
+ * 规则：每个 ≥6 半音的跳进，后一个音程必须**反方向且 ≤2 半音**。
+ * 这是"跳进听起来是情绪还是错误"的分界线——没填平的跳进会让旋律断成两截。
+ */
+let leapsTotal = 0, leapsFilled = 0;
+for (const p of P) {
+  for (let i = 0; i < p.iv.length - 1; i++) {
+    if (Math.abs(p.iv[i]) < 6) continue;
+    leapsTotal++;
+    const next = p.iv[i + 1];
+    if (Math.sign(next) === -Math.sign(p.iv[i]) && Math.abs(next) <= 2) leapsFilled++;
+  }
+}
+if (leapsTotal) {
+  const pctFilled = leapsFilled / leapsTotal;
+  console.log(`\n跳进填平：${leapsTotal} 个大跳中 ${leapsFilled} 个被反向级进接住（${(pctFilled * 100).toFixed(0)}%）` +
+    (pctFilled < 0.6 ? '  ⚠ 低于 60%，大跳会听成"断句"' : '  ✓'));
+}
+
 console.log(`\n音程分布（共 ${allIv.length} 个）  级进(≤2) ${(step / allIv.length * 100).toFixed(0)}%  ` +
-  `小跳(3-4) ${(skip / allIv.length * 100).toFixed(0)}%  大跳(>4) ${(leap / allIv.length * 100).toFixed(0)}%  ` +
+  `小跳(3-5) ${(skip / allIv.length * 100).toFixed(0)}%  大跳(≥6) ${(leap / allIv.length * 100).toFixed(0)}%  ` +
   `同音 ${(rep / allIv.length * 100).toFixed(0)}%`);
 console.log('最常见的音程: ' + topIv.map(([v, c]) => `${v > 0 ? '+' : ''}${v}×${c}`).join('  '));
 

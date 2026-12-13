@@ -63,18 +63,18 @@ const MOTIFS = {
   verse: [
     // A：D5 起，级进下行到 A4，末尾小跳回 D5（提问）
     [{ d: 0, b: 1 }, { d: 1, b: 0.5 }, { d: 2, b: 0.5 }, { d: 1, b: 0.5 }, { d: 0, b: 1 },
-      { d: 2, b: 0.5 }, { d: 3, b: 0.5 }, { d: 4, b: 1 }, { d: 3, b: 0.5 }],
+      { d: 2, b: 0.5 }, { d: 5, b: 1 }, { d: 4, b: 0.5 }, { d: 3, b: 0.5 }],
     // B：从 A4 起，级进上行再回落（回答）
-    [{ d: 4, b: 0.5 }, { d: 3, b: 0.5 }, { d: 2, b: 1 }, { d: 3, b: 0.5 }, { d: 4, b: 0.5 },
+    [{ d: 4, b: 0.5 }, { d: 3, b: 0.5 }, { d: 2, b: 1 }, { d: 5, b: 0.5 }, { d: 4, b: 0.5 },
       { d: 2, b: 1 }, { d: 1, b: 0.5 }, { d: 0, b: 1.5 }],
   ],
   chorus: [
     // A：A5 连续三下（hook）+ 级进上行到 D6，再落回 A5
     [{ d: 4, b: 0.5 }, { d: 4, b: 0.5 }, { d: 4, b: 1 }, { d: 3, b: 0.5 }, { d: 4, b: 0.5 },
-      { d: 5, b: 1 }, { d: 4, b: 1 }, { d: 2, b: 1 }],
+      { d: 7, b: 1.5 }, { d: 6, b: 0.5 }, { d: 5, b: 1 }],
     // B：从 D6 级进下行到 A4（落）
-    [{ d: 7, b: 0.5 }, { d: 6, b: 0.5 }, { d: 5, b: 1 }, { d: 4, b: 0.5 }, { d: 3, b: 0.5 },
-      { d: 2, b: 1 }, { d: 1, b: 0.5 }, { d: 0, b: 1.5 }],
+    [{ d: 7, b: 0.5 }, { d: 6, b: 0.5 }, { d: 5, b: 1 }, { d: 2, b: 1 }, { d: 3, b: 0.5 },
+      { d: 2, b: 0.5 }, { d: 1, b: 0.5 }, { d: 0, b: 1.5 }],
   ],
 };
 
@@ -82,6 +82,35 @@ const PLANS = {
   verse: [['identity', 'up2'], ['identity', 'retro'], ['down2', 'identity'], ['identity', 'seqUp']],
   chorus: [['identity', 'up2'], ['identity', 'up2'], ['down2', 'identity'], ['identity', 'retro']],
 };
+
+
+/**
+ * 大跳反向填平（masterclass §1.2）。
+ *
+ * 规则：任何 ≥6 半音的跳进，后一个音必须**反方向、≤2 半音**。
+ * 为什么需要后处理：动机本身写的是"跳进 + 反向级进"，但 `up2/down2/retro/invert`
+ * 这些变形会把结构打乱——实测《潮汐》只有 14% 的大跳被接住。
+ * 这里在生成之后逐音修：把跳进后的那个音挪到反方向的最近音阶音上。
+ */
+function fillLeaps(notes, scale, keyMidi) {
+  const pcs = new Set(scale.map((d) => ((keyMidi + d) % 12 + 12) % 12));
+  const snapTo = (target, dir) => {
+    for (let k = 1; k <= 2; k++) {
+      const m = target + dir * k;
+      if (pcs.has(((m % 12) + 12) % 12)) return m;
+    }
+    return target + dir;
+  };
+  for (let i = 1; i < notes.length - 1; i++) {
+    const leap = notes[i].midi - notes[i - 1].midi;
+    if (Math.abs(leap) < 6) continue;
+    const next = notes[i + 1].midi - notes[i].midi;
+    if (Math.sign(next) === -Math.sign(leap) && Math.abs(next) <= 2) continue;
+    // 跳进向上 → 下一个音往下级进；反之向上
+    notes[i + 1].midi = snapTo(notes[i].midi, -Math.sign(leap));
+  }
+  return notes;
+}
 
 const isChorusRole = (role) => role.startsWith('chorus');
 
@@ -159,6 +188,7 @@ export function composeTide(opt = {}) {
         hiOffset: big ? (sec.role === 'chorus3' ? 13 : 12) : 11,
         r, phraseIndex: idx, isChorus: big,
       });
+      fillLeaps(line, SCALE, slice[0].key);
       for (const n of line) add('piano', n.midi, n.start, n.dur, n.vel, -0.06, { role: 'melody', hp: 170, gain: 2.3 });
 
       // 副歌对位：动机倒影、低八度、只在前两遍副歌
@@ -242,7 +272,7 @@ export function composeTide(opt = {}) {
         const cc = sg.chord;
         const root = cc.root - 12;
         add('piano', root, t0 + sg.at * beat, beat * 1.3, 0.30, -0.12, { hp: 90, gain: 0.62 });
-        add('piano', root + 7, t0 + sg.at * beat, beat * 1.3, 0.24, -0.12, { hp: 90, gain: 0.55 });
+        add('piano', root + 7, t0 + sg.at * beat, beat * 1.3, 0.22, -0.12, { hp: 90, gain: 0.38 });
       }
     }
 
@@ -270,7 +300,7 @@ export function composeTide(opt = {}) {
         const durSec = ((endAt - sg.at) / barBeats) * bar * 0.96;
         const tones = chordNotes(sg.chord.root, sg.chord.q);
         for (const m of tones) {
-          add('strings', m, t0 + sg.at * beat, durSec, hook ? 0.42 : 0.3, 0.2, { art: 'long', hp: 180, gain: 3.4 });
+          add('strings', m, t0 + sg.at * beat, durSec, hook ? 0.42 : 0.3, 0.2, { art: 'long', hp: 300, gain: 3.4 });
           if (hook) add('strings', m + 12, t0 + sg.at * beat, durSec, 0.3, 0.28, { art: 'long', hp: 240, gain: 2.4 });
         }
       }
@@ -279,7 +309,7 @@ export function composeTide(opt = {}) {
     /* L5 垫底：副歌与桥段 */
     if (hook || role === 'bridge') {
       for (const m of chordNotes(c.root + 12, c.q)) {
-        add('pad', m, t0, bar * 0.96, 0.32, 0.3, { art: 'long', gain: 0.42, hp: 260 });
+        add('pad', m, t0, bar * 0.96, 0.32, 0.3, { art: 'long', gain: 0.34, hp: 380 });
       }
     }
 
