@@ -19,6 +19,7 @@ import { composePop } from './composer/pop.mjs';
 import { composeOrchestra } from './composer/orchestra.mjs';
 import { composeEmber } from './composer/ember.mjs';
 import { composeTide } from './composer/tide.mjs';
+import { composeFromGenre } from './composer/from-genre.mjs';
 import { composeTrap } from './composer/trap.mjs';
 import { composeJrock } from './composer/jrock.mjs';
 
@@ -40,6 +41,7 @@ function renderOne(score, lib, tag) {
   writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({
     name: tag, tempo: score.tempo, barSec: score.barSec || (60 / score.tempo) * 4, mix: score.mix,
     meter: score.meter || '4/4', barBeats: score.barBeats || 4,
+    bars: score.bars || null,
     // 调式与主音：analyze_harmony 要靠它决定罗马数字的大小写（小调的 V 是大三）
     scale: score.scale, keyMidi: score.keyMidi,
     // dynamics / sidechain 要落盘：验收工具（audit_genre）和分轨诊断都要读它，
@@ -90,6 +92,16 @@ function main() {
   if (want('trap')) {
     console.log('\n[国风 Trap]');
     renderOne(composeTrap({ seed, tempo: 88 }), lib, 'trap');
+  }
+  // 规格驱动：node src/index.mjs genre jRock --seed 3
+  const genreArg = arg('genre', null);
+  if (want('genre') || genreArg) {
+    const id = genreArg || 'jRock';
+    console.log(`\n[曲风：${id}]`);
+    const t = arg('tempo', null);
+    const m = arg('meter', null);
+    const sc = composeFromGenre(id, { seed, tempo: t ? parseInt(t, 10) : undefined, meter: m || undefined });
+    renderOne(sc, lib, `genre_${id}`);
   }
   if (want('tide')) {
     console.log('\n[潮汐 · 6/8 抒情]');

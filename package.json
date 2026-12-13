@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.33.0",
+  "version": "1.34.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风/日式轻摇滚音乐生成引擎（零依赖）",
@@ -41,6 +41,8 @@
     "search": "node tools/search_master.mjs out/jrock.score.json --n 140",
     "ember": "node src/index.mjs ember --seed 7",
     "tide": "node src/index.mjs tide --seed 11",
+    "genre": "node src/index.mjs genre --genre jRock --seed 3",
+    "check:genre": "node tools/check_genre.mjs out/genre_jRock.score.json out/genre_ballad.score.json out/genre_cityPop.score.json out/genre_guofengTrap.score.json out/genre_folk.score.json",
     "sub": "node tools/probe_sub.mjs out/jrock.wav out/refs/Emotions-Run-High.wav",
     "curve": "node tools/loudness_curve.mjs out/jrock.wav",
     "pulse": "node tools/pulse_dip.mjs out/jrock.wav --bpm 168",
