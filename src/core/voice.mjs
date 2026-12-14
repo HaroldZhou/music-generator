@@ -207,6 +207,12 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
   let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
   let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
+  // 编曲层高切（note.lp）：v1.37 新增。低切只能"让出低频"，不能让出**中高频**。
+  // 而"糊"的另一半来自 pad / 钟琴 / 弦乐挤在 1–4kHz —— 那一段该归主旋律和吉他，
+  // 铺底类乐器必须被切掉高频，否则每个声部都在抢同一块"存在感"。
+  const lpf = note.lp ? lpCoeffs(note.lp, sr) : null;
+  let lx1L = 0, lx2L = 0, ly1L = 0, ly2L = 0;
+  let lx1R = 0, lx2R = 0, ly1R = 0, ly2R = 0;
 
   // 电吉他失真前级 + 箱体低通。
   // 采样库里的电吉他是**干净 DI**（Karoryfer ShinyGuitar），没有音箱。
@@ -239,6 +245,12 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
       hx2L = hx1L; hx1L = l; hy2L = hy1L; hy1L = yl; l = yl;
       const yr = hpf.b0 * r + hpf.b1 * hx1R + hpf.b2 * hx2R - hpf.a1 * hy1R - hpf.a2 * hy2R;
       hx2R = hx1R; hx1R = r; hy2R = hy1R; hy1R = yr; r = yr;
+    }
+    if (lpf) {
+      const yl = lpf.b0 * l + lpf.b1 * lx1L + lpf.b2 * lx2L - lpf.a1 * ly1L - lpf.a2 * ly2L;
+      lx2L = lx1L; lx1L = l; ly2L = ly1L; ly1L = yl; l = yl;
+      const yr = lpf.b0 * r + lpf.b1 * lx1R + lpf.b2 * lx2R - lpf.a1 * ly1R - lpf.a2 * ly2R;
+      lx2R = lx1R; lx1R = r; ly2R = ly1R; ly1R = yr; r = yr;
     }
 
     if (driveAmt > 0) {
@@ -328,6 +340,12 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
   let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
   let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
+  // 编曲层高切（note.lp）：v1.37 新增。低切只能"让出低频"，不能让出**中高频**。
+  // 而"糊"的另一半来自 pad / 钟琴 / 弦乐挤在 1–4kHz —— 那一段该归主旋律和吉他，
+  // 铺底类乐器必须被切掉高频，否则每个声部都在抢同一块"存在感"。
+  const lpf = note.lp ? lpCoeffs(note.lp, sr) : null;
+  let lx1L = 0, lx2L = 0, ly1L = 0, ly2L = 0;
+  let lx1R = 0, lx2R = 0, ly1R = 0, ly2R = 0;
 
   const oscs = p.osc || ['sawtooth'];
   const detunes = p.detune || oscs.map(() => 0);
@@ -401,6 +419,12 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
       hx2L = hx1L; hx1L = yL; hy2L = hy1L; hy1L = hl; yL = hl;
       const hr = hpf.b0 * yR + hpf.b1 * hx1R + hpf.b2 * hx2R - hpf.a1 * hy1R - hpf.a2 * hy2R;
       hx2R = hx1R; hx1R = yR; hy2R = hy1R; hy1R = hr; yR = hr;
+    }
+    if (lpf) {
+      const hl = lpf.b0 * yL + lpf.b1 * lx1L + lpf.b2 * lx2L - lpf.a1 * ly1L - lpf.a2 * ly2L;
+      lx2L = lx1L; lx1L = yL; ly2L = ly1L; ly1L = hl; yL = hl;
+      const hr = lpf.b0 * yR + lpf.b1 * lx1R + lpf.b2 * lx2R - lpf.a1 * ly1R - lpf.a2 * ly2R;
+      lx2R = lx1R; lx1R = yR; ly2R = ly1R; ly1R = hr; yR = hr;
     }
     if (p.drive) {
       const d = 1 + p.drive * 6;

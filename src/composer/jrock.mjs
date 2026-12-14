@@ -349,42 +349,22 @@ export function composeJrock(opt = {}) {
         add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 0.88 });
       }
 
-      /* ── 对位层（M16，v1.26）：副歌的副旋律 ──
+      /* ── 对位层：v1.37 从 jrock 撤除 ──
        *
-       * 为什么从副歌开始：厚织体占比 0.87 vs 参照 0.95，而**八度带已经逐条对上**
-       * （20/63/125/250/500/1k/2k/4k/8k 全部在 ±1.5pp 内）。说明差距不在混音、
-       * 也不在低频量，而在"每一帧同时有几个独立声部在响"——那是编曲密度。
-       * 想抬这一项只有一条正路：加一条**独立的**线，不是把现有声部推响。
+       * 原来这里有一条钟琴对位（主旋律动机的倒影、低八度、力度 0.30）。
+       * 撤掉的理由不是"指标不好"，是**语汇不对**：
        *
-       * 规则（不自由发挥，全部可验收）：
-       *  - 用主旋律动机的**倒影**（contour 相反），所以永远不会跟主旋律同向
-       *  - 低八度（register 12，主旋律在 24），避开旋律音区
-       *  - 力度 0.30（主旋律 0.62），是"影子"不是"第二主唱"
-       *  - 与主旋律同时发声时，音程差 <3 个半音就移开 5 度——避免同度/二度撞车
+       * 日式摇滚的副歌编制是「主唱 + 失真吉他 + 贝斯 + 鼓」，没有第二条旋律线。
+       * 钟琴（glockenspiel）是管弦乐/独立流行的音色，放在失真吉他上会读成"杂乱"——
+       * 实测副歌一小节里钟琴 9 个音，比主旋律的 8 个还多，而且音色更亮，
+       * 等于有两条等量的旋律在抢注意力。
+       *
+       * 这是 v1.26 我把"对位 = 高级编曲"这条通用原则套到具体曲风上的错误。
+       * 对位本身没错，但它需要**对应的编制**（弦乐四重奏、室内流行）；
+       * 在失真吉他 + 双踩的语境里，正确的做法是"让吉他更厚"而不是"再加一条线"。
+       *
+       * 钟琴保留在 intro/outro 的单点装饰（全曲 2 个音），那是日摇里常见的"闪一下"。
        */
-      // v1.29：桥段**不加**对位。试过（register 24 / frag / vel 0.22），
-      // 27 个音符把桥段密度从 35.8 抬到 44.3 —— 那等于把 v1.14 特意撤鼓换来的
-      // "留白"又填回去了。桥段的功能是"最后一口气"，不是"再加一条线"。
-      // 这一项到此为止：副歌有一条对位，桥段和三声部明确不做。
-      if (big && sec.role !== 'chorus3') {
-        const cm = realizePhrase({
-          motif: transformMotif(bank[idx % bank.length], 'invert'),
-          plan: ['identity', 'retro'],
-          scale: SCALE, keyMidi: slice[0].key,
-          register: 12, bars: slice.length, beat, barBeats,
-          startTime: slice[0].t0,
-          chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
-          velBase: 0.30, breath: 0.45, snap: 2,
-          r, phraseIndex: idx, isChorus: true,
-        });
-        for (const n of cm) {
-          // 同度/二度避让：与主旋律同时响的音，音程差 <3 就往上挪纯四度
-          const clash = line.find((m) => Math.abs(m.start - n.start) < 0.05
-            && Math.abs(((m.midi - n.midi) % 12 + 12) % 12) < 3);
-          const midi = clash ? n.midi + 5 : n.midi;
-          add('glock', midi, n.start, n.dur * 0.9, n.vel, 0.34, { role: 'counter', hp: 300 });
-        }
-      }
       if (big) chorusPhrase++; else versePhrase++;
     }
   }
@@ -548,7 +528,7 @@ export function composeJrock(opt = {}) {
       // 我们的 1k/2k/4k 带只有 2.8/0.7/0.4%，参照是 9.9/9.7/4.4% —— 差 4–10 倍。
       // 这部分能量**不可能靠 EQ 补**（EQ 只能放大已有的内容），只能靠失真产生谐波。
       // 原来 0.11/0.26 的过载量只够"有失真味"，不够"填满中高频"。
-      const drive = open ? 0.48 : 0.22;
+      const drive = open ? 0.32 : 0.16;
       // v1.14：双轨吉他（左右各一遍），替换"单轨 + M/S 硬拉宽"。
       //
       // 为什么必须双轨：v1.12 把 master.width 从 1.0 提到 1.45，Side/Mid −13.8 → −10.6
@@ -705,7 +685,9 @@ export function composeJrock(opt = {}) {
       // 让它在 200Hz 以下给贝斯/底鼓让路。
       // 弦乐用三和弦骨架：add9 在 +12 的八度上会多出 14 个半音，叠到弦乐本来
       // 就高的音区会顶到 [36,100] 的上限。键盘负责色彩、弦乐负责厚度，这是常规配器。
-      for (const m of chordNotes(c.root + 12, triadOf(c.q))) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200 });
+      // v1.37：弦乐加 1.8k 高切。实测它 55% 的能量在 1–4kHz，而它本来只该做"厚度"。
+      // 加上 pad 的高切，1–4kHz 就从"6 个声部抢"变成"钢琴+吉他+军鼓 3 个"。
+      for (const m of chordNotes(c.root + 12, triadOf(c.q))) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200, lp: 1800 });
     }
 
     /* 段落末尾过门（M10）：表在 fills.mjs，坐标是"相对小节末尾的负拍数" */
@@ -731,7 +713,9 @@ export function composeJrock(opt = {}) {
       // 分轨实测 pad 有 53% 能量落在 500Hz，和钢琴抢同一块地方 —— 这是"糊"的另一半来源
       // vel 0.16→0.42：同样是被 velocity 语义迁移落下的（原来双重衰减后只有 −38.2dB，
       // 且抽到最软的振荡器力度）。0.42 拿到正常音色，gain 0.65 保持设计电平。
-      for (const m of pad) add('pad', m, t0, bar * 0.96, 0.42, 0.5, { art: 'long', gain: 0.65, hp: 260 });
+      for (const m of pad) // v1.37：pad 加 2.2k 高切。实测它 46% 的能量落在 1–4kHz，和钢琴/吉他抢同一块。
+        // 铺底乐器的职责是"厚度"，不是"存在感"——存在感留给主旋律。
+        add('pad', m, t0, bar * 0.96, 0.42, 0.5, { art: 'long', gain: 0.55, hp: 260, lp: 2200 });
     }
 
     /* 点缀：钟琴只在前奏末小节与尾奏首小节 */

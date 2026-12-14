@@ -110,7 +110,12 @@ export function renderScore(score, opts) {
     } else if (drumSend && isDrum(n)) {
       busCtx = { sr, total, lib: opts.library, out: drumBus || bufFor(stemKeyOf(n)), send: drumSend };
     } else if (musicBus && !isDrum(n)) {
-      busCtx = { sr, total, lib: opts.library, out: musicBus, send: musicSend };
+      // v1.37 修 bug：分轨模式下，非鼓声部原来直接进 musicBus，
+      // 于是 `stems` 只剩鼓和贝斯——钢琴/吉他/弦乐/pad 全丢了。
+      // 现在分轨时先写各自的 buffer，最后再求和进 musicBus（与整轨等价）。
+      busCtx = stemBuf
+        ? { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send: musicSend }
+        : { sr, total, lib: opts.library, out: musicBus, send: musicSend };
     } else if (stemBuf) {
       busCtx = { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send };
     }
@@ -157,6 +162,16 @@ export function renderScore(score, opts) {
   // music bus：先 glue 压缩，再按 gain 修剪，最后并入主输出。
   // 顺序不能反——先修剪再压缩，压缩器看到的电平就不是设计电平了。
   if (musicBus) {
+    // 分轨模式下 musicBus 是空的（声音都在各 stem 里），先把它们求和回来
+    if (stemBuf) {
+      for (const [key, ch] of stemBuf) {
+        if (key.startsWith('drums')) continue;   // 鼓不进 music bus
+        for (let i = 0; i < total; i++) {
+          musicBus[0][i] += ch[0][i];
+          musicBus[1][i] += ch[1][i];
+        }
+      }
+    }
     if (musicCfg.glue) compress(musicBus[0], musicBus[1], sr, musicCfg.glue);
     const g = musicCfg.gain != null ? musicCfg.gain : 1;
     for (let i = 0; i < total; i++) {
