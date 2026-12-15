@@ -22,7 +22,9 @@ import { analyze } from './compare_reference.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'out');
 const BASE = join(OUT, 'baseline.json');
-const TAGS = ['pop', 'orchestra', 'trap', 'jrock'];
+// v1.38：覆盖全部七首（此前只有四首，tide/ember/genre 改了也不会被门禁发现）。
+// 名字即 index.mjs 落盘的 tag，顺序只影响打印。
+const TAGS = ['pop', 'orchestra', 'trap', 'jrock', 'tide_6-8_168', 'ember_6-8_152', 'genre_jRock'];
 
 /** 标量指标 + 容差。rel=true 表示按相对百分比判断（平坦度是 0.004 量级，绝对值没意义）。 */
 const SPEC = [

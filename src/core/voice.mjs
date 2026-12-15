@@ -653,7 +653,10 @@ export function renderNote(ctx, note) {
   if (sample) {
     renderSample(ctx.out, ctx.send, sr, total, sample, note, def, zone, 1);
   } else {
-    // 采样缺失：用正弦+谐波兜底，至少不会静音
+    // 采样缺失：用正弦+谐波兜底，至少不会静音。
+    // v1.38：同时记一笔，让"整库缺失"从静默降级变成一条可查的数字
+    //（由 index.mjs 汇总打印，>0 时告警；tools/check_samples.mjs 在渲染前先查文件）。
+    ctx.lib.noteFallbacks = (ctx.lib.noteFallbacks || 0) + 1;
     renderSynth(ctx.out, ctx.send, sr, total, note, {
       ...def,
       kind: 'synth',

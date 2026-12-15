@@ -19,6 +19,7 @@
  * 用法：
  *   node tools/export_stems.mjs out/jrock.score.json
  *   node tools/export_stems.mjs out/jrock.score.json --out out/stems/jrock --no-midi
+ *   node tools/export_stems.mjs out/jrock.score.json --no-write --no-midi   # 只做抵消验证（npm run check:stems）
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -31,7 +32,7 @@ import { exportMidi } from './export_midi.mjs';
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith('--'));
 if (!file) {
-  console.error('用法: node tools/export_stems.mjs <score.json> [--out 目录] [--no-midi]');
+  console.error('用法: node tools/export_stems.mjs <score.json> [--out 目录] [--no-midi] [--no-write]');
   process.exit(1);
 }
 const flag = (k) => args.includes('--' + k);
@@ -39,7 +40,10 @@ const opt = (k, d) => { const i = args.indexOf('--' + k); return i > 0 ? args[i 
 
 const tag = basename(file).replace(/\.score\.json$|\.json$/i, '');
 const outDir = opt('out', join('out', 'stems', tag));
-mkdirSync(outDir, { recursive: true });
+// --no-write：只算抵消验证与电平表，不落盘（18 条 32bit float 分轨约 600MB，
+// 每次 npm test 都写一遍不合适）。`npm run check:stems` 用它做门禁。
+const noWrite = flag('no-write');
+if (!noWrite) mkdirSync(outDir, { recursive: true });
 
 const score = JSON.parse(readFileSync(file, 'utf8'));
 if (!(score.duration > 0)) {
@@ -61,8 +65,10 @@ length = res.length;
 for (const s of res.stems) {
   const m = measure(s.channels, res.sampleRate);
   const name = s.key.replace(/:/g, '_');
-  writeFileSync(join(outDir, name + '.wav'),
-    encodeWavF32({ sampleRate: res.sampleRate, channels: s.channels, length }));
+  if (!noWrite) {
+    writeFileSync(join(outDir, name + '.wav'),
+      encodeWavF32({ sampleRate: res.sampleRate, channels: s.channels, length }));
+  }
   rows.push({ key: s.key, name, kind: s.kind, ...m });
 
   if (s.kind === 'ref') {
@@ -106,11 +112,11 @@ for (const r of rows) {
     ...r.bands.map((v) => v.toFixed(1)), r.air.toFixed(2),
   ].join(','));
 }
-writeFileSync(join(outDir, 'levels.csv'), lines.join('\n') + '\n', 'utf8');
+if (!noWrite) writeFileSync(join(outDir, 'levels.csv'), lines.join('\n') + '\n', 'utf8');
 
 // ── MIDI ──
 let midiInfo = null;
-if (!flag('no-midi')) {
+if (!noWrite && !flag('no-midi')) {
   try {
     const buf = exportMidi(score, {});
     const midPath = join(outDir, tag + '.mid');
@@ -146,3 +152,11 @@ console.log(`时长 ${(length / res.sampleRate).toFixed(2)}s  采样率 ${res.sa
   `${rows.length} 条  ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 if (midiInfo) console.log(midiInfo.error ? `MIDI 失败：${midiInfo.error}` : `MIDI ${midiInfo.file}（${midiInfo.tracks} 轨）`);
 console.log(`输出目录 ${outDir}`);
+
+// v1.38：抵消验证升级为**门禁**。历史上这条不变量被破坏过两次（v1.28 分轨丢声部、
+// v1.37 母线增益没落进分轨），而工具只在末尾打一行 ✗、退出码仍是 0——所以没有任何
+// 自动化拦住它。现在残差 > −80dBFS 就让命令失败，`npm run check:stems` 进 npm test。
+if (nullDb != null && nullDb > -80) {
+  console.error(`\n抵消失败：残差 ${nullDb.toFixed(1)}dBFS 高于 −80dBFS，分轨相加对不上整轨。`);
+  process.exitCode = 1;
+}

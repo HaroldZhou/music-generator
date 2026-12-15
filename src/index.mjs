@@ -62,6 +62,11 @@ function renderOne(score, lib, tag) {
               `响度补偿 ${s.loudnessGainDb != null ? s.loudnessGainDb.toFixed(1) : 0} dB`);
   console.log(`    音符 ${s.notes}  声部 ${s.instruments.length}  演奏法处理 ${s.phrased || 0} 音`);
   console.log(`    使用乐器: ${s.instruments.join(', ')}`);
+  // v1.38：采样兜底必须是 0。非 0 说明这个音没拿到采样、被正弦顶替了，
+  // 听感上"某件乐器不对"而 verify 的阈值一条都不会触发——所以在这里显式告警。
+  if (s.sampleFallbacks > 0) {
+    console.log(`    ⚠ 采样缺失 ${s.sampleFallbacks} 音（已落合成兜底）——先跑 npm run check:samples`);
+  }
   return { file, stats: s };
 }
 

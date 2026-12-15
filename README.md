@@ -3,6 +3,16 @@
 真实乐器采样驱动的音乐生成引擎。从 RuneSurvivor 里把音乐生成部分整块抽出、**推倒重写**：
 旧版的"21 个合成音色 + 少量 one-shot 采样点缀"方案全部废弃，不留兼容层。
 
+> **当前状态（v1.38，2026-12-15）**
+>
+> - 默认一次渲染 **7 首**：`pop` / `orchestra` / `trap` / `jrock` / 《潮汐》(tide) / 《烬灯》(ember) / `genre_jRock`。
+> - `npm test` 八道门禁：乐理 **389/389**、采样齐全（79 banks / **2432 文件** / 1.81GB）、
+>   命令自检、七首渲染验收、拍号、分轨抵消、过门、**七首**回归基线。
+> - 标杆曲 jrock 现状（seed 42）：RMS **−13.8dB**、Crest **13.3**、LRA **8.5**、谱质心 **662Hz**、相关度 **0.61**。
+> - 下文 v1.1–v1.37 是**逐版本历史**（做了什么/为什么）；**当前还剩什么只看
+>   [`docs/optimization-master.md`](docs/optimization-master.md)**，规则与实现状态看
+>   [`docs/composition-craft.md`](docs/composition-craft.md)。
+
 **v1.1 的重点不是加功能，而是解决"像新手"**：旋律从"逐小节循环动机"改成有句法的发展，
 演奏法（连奏/颤音/滑音/力度弧线）从手写谱抽成按乐器族自动执行的规则，母带从"软削波"换成
 真压缩 + 前视限幅 + 响度目标。四首曲子的指标见下方验收表。
@@ -355,8 +365,14 @@ src/
   composer/orchestra.mjs   交响编曲（24 小节 A-B-C 配器递进 + 力度弧线）
   composer/trap.mjs        国风 Trap 编曲（60 小节，古筝/箫/唢呐/二胡/808）（v1.1 新增）
   composer/jrock.mjs       日式轻摇滚编曲（64 小节，切分底鼓 + 走旋律线的贝斯）（v1.4 新增）
-  index.mjs                CLI 入口
+  composer/ember.mjs       6/8 抒情《烬灯》（56 小节，验收曲，v1.31 新增）
+  composer/tide.mjs        6/8 抒情《潮汐》（针对《烬灯》六项诊断重写，v1.32 新增）
+  composer/from-genre.mjs  曲风规格驱动生成（13 种曲风共用一套流程，v1.34 新增）
+  composer/fills.mjs       过门库（坐标相对小节末尾，换拍号不用重算，v1.24 新增）
+  index.mjs                CLI 入口（默认渲七首；--seed / --meter / --genre）
 tools/
+  check_samples.mjs        采样完整性：manifest 登记的文件是否都在磁盘上（v1.38 新增）
+  check_scripts.mjs        命令自检：脚本重名/文档命令失效/引用文件缺失（v1.38 新增）
   export_midi.mjs          乐谱 → 标准 MIDI（分轨 + CC1/CC11，供 DAW 试听）（v1.1 新增）
   audit_arrangement.mjs    编曲审计（按 pop / orch 区分口径）
   analyze_roles.mjs        角色冲突分析：找出音区+节奏重叠、在"打架"的乐器对（v1.2 新增）
@@ -364,7 +380,8 @@ tools/
   audit_genre.mjs          曲风合规校验：BPM/乐器白名单/调式覆盖/增二度/动态（v1.3 新增）
   analyze_continuity.mjs   接缝连贯性分析：测"下一音起音时前一音还剩多少电平"（v1.5 新增）
   compare_reference.mjs    与参照曲同口径对比：FFT 频谱/动态/声场/密度（v1.6 新增）
-  analyze_continuity.mjs   接缝连贯性：连奏缝断裂率 / tail 中位数（v1.5 新增）
+  compare_arrangement.mjs  编排对比：按时长百分比切 20 窗量 rms/起音/高低频，看"第几段更满"（v1.35 新增）
+  check_genre.mjs          曲风指纹：8 维指标 + 距离矩阵（<0.15 视为同质）（v1.34 新增）
   analyze_performance.mjs  演奏细节：连奏/断奏/踏板/触键/力度/琶音/颤音（v1.8 新增）
   stem_report.mjs          分轨诊断：每件乐器独立的 RMS/八度带/8k 以上贡献（v1.9 新增）
   drum_balance.mjs         套鼓平衡：每一下击打的 150ms 能量（v1.9 新增）
@@ -385,7 +402,7 @@ tools/
   export_stems.mjs         分轨导出：每 bus 一条 float32 WAV + levels.csv + MIDI + 抵消验证（v1.16 新增）
   lib/spectrum.mjs         FFT 与分段电平测量（export_stems / stem_report 共用口径）（v1.16 新增）
   verify.mjs               渲染结果验收（频段/动态/立体声/静音率）
-  verify_theory.mjs        乐理断言（355 项，含五声同宫系统与偏音集合）
+  verify_theory.mjs        乐理断言（389 项，含五声同宫系统与偏音集合）
   import_vcsl.py           从 VCSL 抽取并规范化（裁尾/转 16bit）
   fetch_samples.py         从 VSCO-2-CE 下载管弦采样
   build_manifest.py        扫描采样目录生成 manifest（含八度修正规则）
@@ -401,17 +418,24 @@ out/                       渲染产物（wav / score.json / mid）
 ## 用法
 
 ```bash
-node src/index.mjs              # 渲染全部四首
+node src/index.mjs              # 渲染全部七首（seed 默认取时间，复现请加 --seed 42）
 node src/index.mjs pop          # 只渲流行
 node src/index.mjs orch --seed 3
 node src/index.mjs trap
 node src/index.mjs jrock        # 日式轻摇滚
-node tools/verify.mjs out/pop.wav out/orchestra.wav out/trap.wav out/jrock.wav
+node src/index.mjs tide         # 6/8 抒情《潮汐》（--meter / --tempo 可调）
+node src/index.mjs ember        # 6/8 抒情《烬灯》
+node src/index.mjs genre --genre jRock --seed 3   # 曲风规格驱动
+npm run check:samples           # 采样是否齐全（缺一个就失败）
+npm run check:scripts           # 脚本重名 / 文档命令失效 / 引用文件缺失
+node tools/verify.mjs out/pop.wav out/orchestra.wav out/trap.wav out/jrock.wav out/tide_6-8_168.wav out/ember_6-8_152.wav out/genre_jRock.wav
 node tools/audit_arrangement.mjs out/pop.score.json
 node tools/export_midi.mjs out/trap.score.json out/trap.mid --from 28 --bars 8
 node tools/analyze_roles.mjs out/pop.score.json --top 6
 node tools/analyze_continuity.mjs out/jrock.score.json --top 8
 node tools/compare_reference.mjs out/jrock.wav out/refs/Emotions-Run-High.wav --labels 自研,参照
+node tools/compare_arrangement.mjs out/refs/Emotions-Run-High.wav out/jrock.wav   # 逐窗编排比对
+node tools/check_genre.mjs out/genre_*.score.json    # 曲风指纹距离矩阵
 node tools/loudness_curve.mjs out/jrock.wav          # 逐段响度 + 交界跳变
 node tools/pulse_dip.mjs out/jrock.wav --bpm 168     # 拍内包络折叠
 node tools/pulse_dip.mjs out/jrock.score.json --stems --band low   # 低频段消融
@@ -455,11 +479,12 @@ node tools/export_stems.mjs out/jrock.score.json          # → out/stems/jrock/
 jrock 的底鼓分轨峰值 **+8.2dBFS**、贝斯 **+7.0dBFS**，写 24bit 定点会直接削平——
 落盘再求和的残差从 −153dB 变成 **−36dB**、峰值差 +3.9dB。
 
-**抵消验证**（导出时自动跑）：`sum(stems) − _premaster`。jrock −153.5dBFS（有侧链 + 段落自动化
+**抵消验证**（导出时自动跑）：`sum(stems) − _premaster`。jrock −152.4dBFS（有侧链 + 段落自动化
 + 房间声），pop/orchestra/trap −240dBFS（逐位相同）。残差一旦到 −20dB 级，就是有轨没对齐，
-或者湿声被重复计了一次。
+或者湿声被重复计了一次。**这条不变量现在是门禁**：`npm run check:stems`（残差 > −80dBFS 即失败，
+只算不落盘），已进 `npm test`。
 
-## 四首曲目
+## 曲目
 
 | 曲目 | 调性/速度 | 长度 | 编制 | 说明 |
 |---|---|---|---|---|
@@ -467,10 +492,14 @@ jrock 的底鼓分轨峰值 **+8.2dBFS**、贝斯 **+7.0dBFS**，写 24bit 定�
 | `orchestra` | d 小调 / 72 | 1:23 | 25 件 | A 弦乐 → B 加木管 → C 全奏，全曲 0.32→0.96 渐强 |
 | `trap` | D 羽调式 / 88 | 2:46 | 12 件 | 808 / 管风琴铺底 / 唢呐节奏 / 古筝与箫分任旋律 / 鼓，60 小节；**旋律严格五声，和声用空五度** |
 | `jrock` | D 大调 / 168 | 1:34 | 8 件 | 钢琴旋律 / 电吉他切分 riff / 八分音符旋律贝斯 / 套鼓，64 小节；王道进行 IV-V-iii-vi，末段升两个半音 |
+| `tide`《潮汐》 | a 小调 / 6/8、168 | 2:12 | 7 件 | 针对《烬灯》六项诊断重写：级进 76%、安达卢西亚 i-VII-VI-V；低频用管弦大鼓（v1.32） |
+| `ember`《烬灯》 | a 小调 / 6/8、152 | 2:16 | 6 件 | 6/8 抒情验收曲：i-VI-III-VII，副歌 V7→i；用来检验"引擎不止会做 jrock"（v1.31） |
+| `genre_<id>` | 由规格决定 | 约 1:33 | 4 层 | 曲风规格驱动（v1.34）：BPM/拍号/调式/走向/律动/密度/音域/母带全部读 `genres.mjs` |
 
-四首共用同一套**万能和弦**：主歌卡农进行（1-5-6-3-4-1-4-5）、副歌 4536251、过渡 1645，
+前四首共用同一套**万能和弦**：主歌卡农进行（1-5-6-3-4-1-4-5）、副歌 4536251、过渡 1645，
 和弦性质按调式自动推导（小调的 v 级在终止前自动升为大三/属七）。
 日式轻摇滚用的是另一套：王道进行 IV-V-iii-vi（`UNIVERSAL.p4536` 在大调下自动得到）。
+后两首抒情曲用 i-VI-III-VII（小调），副歌末 2 小节 V7→i 正格终止。
 
 **两套调式体系**：西方七声（major/minor/dorian/mixolydian/harmonicMinor）与中国调式
 （五声宫/商/角/徵/羽 + 七声清乐/雅乐/燕乐）。国风那首的旋律走五声羽调式，和声走自然小调——
@@ -491,7 +520,8 @@ jrock 的底鼓分轨峰值 **+8.2dBFS**、贝斯 **+7.0dBFS**，写 24bit 定�
 | BOOCHI | CC0 | Trap 鼓机 10 件（kick/snare/clap/hat/rim/cowbell/tom/crash/808） |
 | Scarypiano / Greg Sullivan | CC0 / CC BY 3.0 | Prepared Piano、Wurlitzer EP200、CP80 |
 
-当前 **77 banks / 2422 文件 / 约 1.9 GB**。规格与覆盖详见 `docs/sample-library.md`。
+当前 **79 banks / 2432 文件 / 1.81 GB**（`npm run check:samples` 可校验完整性）。
+规格与覆盖详见 `docs/sample-library.md`。
 来源与授权逐项登记见 `docs/sample-provenance.md`（配套 `samples/SOURCES.json`，用 `node tools/check_provenance.mjs` 校验）。
 
 ## 曲风规格
@@ -504,7 +534,7 @@ jrock 的底鼓分轨峰值 **+8.2dBFS**、贝斯 **+7.0dBFS**，写 24bit 定�
 
 ```bash
 npm run genres                                        # 列出 13 种曲风
-npm run genre -- out/trap.score.json guofengTrap      # 校验单首
+npm run audit:genre -- out/trap.score.json guofengTrap  # 校验单首
 ```
 
 | id | 曲风 | BPM | 代表作 |
@@ -525,15 +555,28 @@ npm run genre -- out/trap.score.json guofengTrap      # 校验单首
 
 ## 验收
 
-四层检查，全部可复现（固定 `--seed 42`）：
+`npm test` 八道门禁，全部可复现（固定 `--seed 42`）：
 
-**1. 音高**（`node tools/probe.mjs`）—— 每件乐器渲一个目标音，用最低显著谱峰测基频。
+| # | 门禁 | 命令 | 判据 |
+|---|---|---|---|
+| 1 | 乐理断言 | `node tools/verify_theory.mjs` | **389/389** |
+| 2 | 采样齐全 | `npm run check:samples` | manifest 里 2432 个文件全部在盘（缺 1 个即失败） |
+| 3 | 命令自检 | `npm run check:scripts` | 无重名脚本、文档里的 `npm run x`/`node x.mjs` 全部可解析 |
+| 4 | 七首渲染 | `node src/index.mjs --seed 42` | 采样兜底 **0 音**（非 0 会打印告警） |
+| 5 | 渲染验收 | `npm run verify` | 七首无削顶/无静音/动态未压平/频段在区间内 |
+| 6 | 拍号自洽 | `npm run check:meter` | 4/4 · barSec / startBar 累加 / 音符越界 |
+| 7 | 分轨抵消 | `npm run check:stems` | `sum(stems) − premaster < −80dBFS`（当前 −152dBFS） |
+| 8 | 相对基线 | `npm run regress` | 七首 **0 项超容差**（基线 `out/baseline.json` 已入库） |
+
+以下四项是**人工/诊断**环节，不进 `npm test`（要几分钟，且部分需要参照曲）：
+
+**音高**（`node tools/probe.mjs`）—— 每件乐器渲一个目标音，用最低显著谱峰测基频。
 这一步抓到过两个真问题：VSCO 全库八度记法比标准低一个八度（整库跑调），
 以及低音提琴独奏采样揉音导致基频漂移 15%（已改用大提琴采样顶替）。
 
-**2. 乐理断言**（`node tools/verify_theory.mjs`）—— **355/355 通过**（含五声同宫系统、偏音集合断言）。
+**乐理断言**（`node tools/verify_theory.mjs`）—— **389/389 通过**（含五声同宫系统、偏音集合断言）。
 
-**3. 编曲审计**（`node tools/audit_arrangement.mjs out/*.score.json`）—— 四首全部 **failCount=0**。
+**编曲审计**（`node tools/audit_arrangement.mjs out/*.score.json`）—— 四首全部 **failCount=0**。
 
 口径按体裁分三套：流行（段落 ≥6、拥挤 ≤5%、乐器 ≥8）、交响（段落 ≥3、拥挤 ≤25%、只统计低音区）、
 摇滚（五件套即为完整编制，乐器 ≥5、拥挤 ≤8%）。用流行的"8 件乐器"标准要求一支乐队，
@@ -552,18 +595,24 @@ npm run genre -- out/trap.score.json guofengTrap      # 校验单首
 摇滚的冲突分偏高是体裁特征：吉他、贝斯、鼓本来就锁在同一条律动上，
 真正需要分开的只有旋律与节奏吉他（13 分，靠切分 riff 把节奏相似度从 0.73 压到 0.46）。
 
-**4. 渲染指标**（`node tools/verify.mjs out/*.wav`）：
+**渲染指标**（`node tools/verify.mjs out/*.wav`，v1.38 实测）：
 
-| 指标 | 流行 | 交响 | 国风 Trap | 日式轻摇滚 | 含义 |
-|---|---|---|---|---|---|
-| 峰值 | 0.94 | 0.88 | 0.91 | 0.79 | 未削顶 |
-| RMS | −15.8 dB | −16.0 dB | −14.1 dB | −16.5 dB | 流行/摇滚按发行电平，交响留动态 |
-| Crest | 15.2 dB | 14.9 dB | **13.3 dB** | 14.5 dB | 动态没被压平。trap v1.13 从 12.3 修到 13.3（压缩 GR 13.1→6.5dB） |
-| 低/中/高频 | 41/38/21 % | 38/32/30 % | 46/31/23 % | 44/42/14 % | 平衡（trap 低频偏重是体裁特征） |
-| 立体声相关度 | 0.88 | 0.52 | 0.83 | **0.85** | v1.12 摇滚 0.92→0.84；v1.14 双轨吉他 + EQ 后 0.85，与参照一致 |
-| 静音比例 | 2% | 3% | 2% | 3% | 没有乐器漏音 |
+| 曲目 | 峰值 | RMS | Crest | 低/中/高频 | 立体声相关度 | 静音 |
+|---|---|---|---|---|---|---|
+| pop | 0.94 | −15.8 dB | 15.3 dB | 41.5 / 38.4 / 20.1 % | 0.88 | 2% |
+| orchestra | 0.89 | −16.0 dB | 15.0 dB | 38.5 / 32.0 / 29.6 % | 0.52 | 3% |
+| trap | 0.91 | −14.1 dB | 13.2 dB | 41.9 / 37.6 / 20.6 % | 0.86 | 2% |
+| jrock | 0.94 | −13.8 dB | 13.3 dB | 41.1 / 37.4 / 21.6 % | 0.61 | 2% |
+| tide（潮汐） | 0.81 | −16.0 dB | 14.1 dB | 41.8 / 39.7 / 18.5 % | 0.53 | 4% |
+| ember（烬灯） | 0.92 | −16.2 dB | 15.4 dB | 41.7 / 39.0 / 19.2 % | 0.62 | 4% |
+| genre_jRock | 0.94 | −13.2 dB | 12.7 dB | 40.5 / 36.9 / 22.5 % | 0.34 | 3% |
 
-jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.14 后）：
+> 下表是 **v1.14 口径**（参照 `Emotions-Run-High`，免版权素材库）的历史记录，保留用于回看。
+> **它已经不是当前判断依据**：v1.36 换真实商业参照（RADWIMPS《前前前世》）后发现，
+> 素材库参照本身"低频重、中高频薄"，把方向带偏了；当前对照与结论见 backlog §40–§41
+> 和 `docs/optimization-master.md` §1。
+
+jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.14 后，**历史记录**）：
 
 | 指标 | jrock | 参照 | 说明 |
 |---|---|---|---|
@@ -588,3 +637,22 @@ jrock 与参照曲 `Emotions-Run-High` 的同口径对比（v1.14 后）：
 | 8k 以上 | 0.2 % | 0.3 % | |
 
 能量配比：底鼓占全曲 77.5% → **66.2%**，贝斯 6.4% → **17.1%**（两者差 10.8 → 5.9dB）。
+
+## 当前对照（v1.38，真实商业参照）
+
+`out/refs/ref_jrock_RADWIMPS-前前前世.wav`（48kHz/24bit，仅本地分析，不随项目分发）：
+
+| 指标 | jrock | RADWIMPS | 判断 |
+|---|---|---|---|
+| RMS | −13.8 dB | −10.2 dB | 仍轻 3.6dB（`targetLufs −12.5` 是有意的折中） |
+| Crest | 13.3 | 10.2 | 我们保留更多瞬态 |
+| LRA | 8.5 | 8.1 | ✅ 接近 |
+| 谱质心 | 662 Hz | 991 Hz | 距离来自合成音源缺泛音密度，不是 EQ |
+| 相关度 | 0.61 | 0.68 | 偏窄（双轨吉他/鼓房间声） |
+| 起音/秒 | 9.6 | 10.8 | ✅ 接近（合成瞬态更干净，检测会略微高估） |
+| 八度带误差和 | **28 个百分点** | — | v1.36 是 75、v1.37 是 33 |
+| 厚织体 | 0.98 | 0.99 | ✅ |
+
+**结论**：混音层"追指标"已经接近上限，剩下的差距（2–8kHz 泛音密度、相关度）属于
+采样/音源层，靠 EQ 与推子补不出来。下一阶段的收益在**编曲/作曲层**与**规格驱动生成器的音色身份**，
+见 `docs/optimization-master.md`。**不要再用旧的素材库参照做验收**——它的频段形状本身有偏差。

@@ -2,6 +2,17 @@
 
 `src/composer/theory.mjs` 现为纯函数库，覆盖音名、音阶、和弦转位、和声功能、次级属、转调、共同和弦、声部进行检查、节奏与拍号。以下为编曲时可直接调用的接口。
 
+> **接入状态（v1.38 审计）**：本文件是**库能力承诺**，不等于生成链在用。
+> 生成链实际调用的是：`SCALES / CHORDS / UNIVERSAL / PROGRESSIONS / realizeProgression /
+> spreadProgression / degreeToMidi / chordNotes / chordBass / colorChord / triadOf /
+> meterSpec / grooveFromMeter / sixteenthsOk / rng / clamp`。
+> 其余约 20 个导出（`secondaryDominant`、`secondaryDominantNotes`、`checkVoiceLeading`、
+> `checkParallels`、`checkLeadingTone`、`rhythmPattern`、`parseMeter`、`beatSeconds`、
+> `barSeconds`、`gridPositions`、`swingPositions`、`harmonicFunction`、`triadQuality`、
+> `transposeKey`、`commonChords`、`invertChord` 等）**已实现但未被任何编曲器引用**。
+> 它们不是死代码而是"下一层能力的现成基础"（M03 次级属直接用
+> `secondaryDominant`），读代码时请以"是否被 `src/composer/*` 引用"判断生效与否。
+
 ## 1. 音名与音阶
 | 函数 | 说明 |
 |---|---|

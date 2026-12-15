@@ -1,6 +1,9 @@
 node_modules/
 samples/
-out/
+# out/ 是产物目录，但回归基线必须入库：否则换机器/克隆后 `regress --check`
+# 直接退化成"没有基线"，门禁等于不存在（v1.38）。
+out/*
+!out/baseline.json
 .tmp_check/
 .dl_modern/
 __pycache__/
@@ -8,3 +11,5 @@ __pycache__/
 *.wav
 *.mp3
 .DS_Store
+# 早期个人脚本（本地保留，不入库）
+ember_compose.mjs

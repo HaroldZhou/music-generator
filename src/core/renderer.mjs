@@ -21,6 +21,12 @@ export const stemKeyOf = (n) => (n.piece ? n.inst + ':' + n.piece : n.inst);
  */
 export function renderScore(score, opts) {
   const sr = score.sampleRate || 44100;
+  // v1.38：每次渲染从同一个 RR（round-robin）起点开始。
+  // rrCursor 是采样库实例上的跨渲染状态，"一个进程连渲七首"与"单曲渲染"因此
+  // 不是同一份音频（实测 RMS 0.1dB / 质心 1Hz 差异）。先清零，让曲目之间互不影响。
+  const lib = opts.library;
+  if (lib && typeof lib.resetRR === 'function') lib.resetRR();
+  const fbBefore = lib && lib.noteFallbacks ? lib.noteFallbacks : 0;
   // raw：跳过混响与母带，直接拿分轨总线。用于分轨诊断与外部 DAW 交接。
   const raw = !!opts.raw;
   // skipMaster：只跳过母带，保留混响与总线 EQ。
@@ -161,6 +167,12 @@ export function renderScore(score, opts) {
 
   // music bus：先 glue 压缩，再按 gain 修剪，最后并入主输出。
   // 顺序不能反——先修剪再压缩，压缩器看到的电平就不是设计电平了。
+  //
+  // v1.38：分轨模式必须让 sum(stems) 仍然等于 premaster。母线压缩是"求和之后"的运算，
+  // 如果只把压缩后的 musicBus 加进 out、而每条 stem 还是压缩前的干声，就会得到
+  // **premaster 里音乐声部被算了两遍**（实测抵消残差 −21dB、峰值 +0.6dB，而验收口径是
+  // −90dB 以下）。修法：把压缩增益曲线抽出来，对每条分轨套同一个标量曲线——
+  // 标量增益是线性的，"逐轨乘完再相加" 与 "相加后乘一次" 完全等价。
   if (musicBus) {
     // 分轨模式下 musicBus 是空的（声音都在各 stem 里），先把它们求和回来
     if (stemBuf) {
@@ -172,13 +184,34 @@ export function renderScore(score, opts) {
         }
       }
     }
-    if (musicCfg.glue) compress(musicBus[0], musicBus[1], sr, musicCfg.glue);
     const g = musicCfg.gain != null ? musicCfg.gain : 1;
-    for (let i = 0; i < total; i++) {
-      out[0][i] += musicBus[0][i] * g;
-      out[1][i] += musicBus[1][i] * g;
-      send[0][i] += musicSend[0][i] * g;
-      send[1][i] += musicSend[1][i] * g;
+    const glueGain = stemBuf ? new Float32Array(total).fill(1) : null;
+    if (musicCfg.glue) compress(musicBus[0], musicBus[1], sr, musicCfg.glue, glueGain || undefined);
+    if (stemBuf) {
+      // 同一条 glue 曲线（× music gain）逐轨应用；musicSend 也要套同一条曲线，
+      // 否则混响湿声与干声的比例会变，_reverb 分轨也就对不上总输出。
+      for (const [key, ch] of stemBuf) {
+        if (key.startsWith('drums')) continue;
+        for (let i = 0; i < total; i++) {
+          const k = glueGain[i] * g;
+          ch[0][i] *= k;
+          ch[1][i] *= k;
+        }
+      }
+      for (let i = 0; i < total; i++) {
+        const k = glueGain[i] * g;
+        musicSend[0][i] *= k;
+        musicSend[1][i] *= k;
+        send[0][i] += musicSend[0][i];
+        send[1][i] += musicSend[1][i];
+      }
+    } else {
+      for (let i = 0; i < total; i++) {
+        out[0][i] += musicBus[0][i] * g;
+        out[1][i] += musicBus[1][i] * g;
+        send[0][i] += musicSend[0][i] * g;
+        send[1][i] += musicSend[1][i] * g;
+      }
     }
   }
 
@@ -215,7 +248,11 @@ export function renderScore(score, opts) {
   if (raw) {
     return {
       sampleRate: sr, channels: out, length: total,
-      stats: { notes: notes.length, instruments: [...new Set(notes.map(n => n.inst))] },
+      stats: {
+        notes: notes.length,
+        instruments: [...new Set(notes.map(n => n.inst))],
+        sampleFallbacks: (lib && lib.noteFallbacks ? lib.noteFallbacks : 0) - fbBefore,
+      },
     };
   }
 
@@ -278,6 +315,8 @@ export function renderScore(score, opts) {
       renderMs: Date.now() - t0,
       instruments: [...new Set(notes.map(n => n.inst))],
       automation,
+      // v1.38：本条渲染里有多少音符因取不到采样而落到合成兜底（正常应为 0）。
+      sampleFallbacks: (lib && lib.noteFallbacks ? lib.noteFallbacks : 0) - fbBefore,
     },
   };
 

@@ -109,8 +109,13 @@ function applyEq(L, R, sr, eq) {
 /**
  * 立体声联动压缩（feed-forward，峰值检测 + 软拐点）。
  * 立体声联动是硬要求：左右独立压缩会把居中声部推到一边，声像会晃。
+ *
+ * @param {Float32Array} [gainOut] 可选。传入等长数组时，把**每样本线性增益**写进去
+ *   （v1.38：music bus 的 glue 要能逐轨复算——分轨导出必须让 sum(stems) 等于 premaster，
+ *   而母线压缩是在求和之后做的。有了这条曲线，就可以对每条分轨套同一个标量增益：
+ *   逐轨套完再相加 == 整轨套一次，线性运算可交换）。
  */
-export function compress(L, R, sr, cfg) {
+export function compress(L, R, sr, cfg, gainOut) {
   const thrDb = cfg.threshold != null ? cfg.threshold : -20;
   const ratio = cfg.ratio != null ? cfg.ratio : 2;
   const kneeDb = cfg.kneeDb != null ? cfg.kneeDb : 6;
@@ -139,6 +144,7 @@ export function compress(L, R, sr, cfg) {
     if (-grDb > maxGr) maxGr = -grDb;
 
     const g = Math.pow(10, (grDb + makeup) / 20);
+    if (gainOut) gainOut[i] = g;
     L[i] *= g;
     R[i] *= g;
   }

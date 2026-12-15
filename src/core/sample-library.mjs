@@ -41,8 +41,26 @@ export class SampleLibrary {
     this.rrCursor = new Map();
     this._refCache = new Map();   // bank|variant -> 参考峰值
     this.missing = new Set();
+    // v1.38：采样取不到而落回合成兜底的音符数。渲染完由 index.mjs 打印/告警——
+    // 兜底路径本身没错（缺一件乐器不该整首静音），但**整库缺失**时会变成
+    // "歌能出、音色全错"，而 verify 的阈值看不出来。这个计数是那条静默降级的可见化。
+    this.noteFallbacks = 0;
     for (const [id, bank] of Object.entries(this.banks)) this._index(id, bank);
   }
+
+  /**
+   * 把 RR 轮播游标清零。
+   *
+   * v1.38：`renderScore` 每次渲染前调用。理由是 rrCursor 是**进程级累积状态**，
+   * 而 index.mjs 用一个 SampleLibrary 连渲七首——于是 jrock 里"第 n 次军鼓"
+   * 抽到哪个轮播位，取决于前面 pop/orchestra/trap 一共消耗了多少次。
+   * 实测后果：`node src/index.mjs --seed 42`（七首）与 `node src/index.mjs jrock --seed 42`
+   * 渲染出的 jrock **不是同一份音频**（RMS 差 0.1dB、质心差 1Hz，字节当然也不同）。
+   * 这会让 A/B 对比、回归基线和"单曲复现"全部失去同一个起点。
+   *
+   * 重置之后每首曲子的渲染与其他曲子无关，也等价于"每个曲目单独开一个进程"。
+   */
+  resetRR() { this.rrCursor.clear(); }
 
   /**
    * RR（round-robin）游标快照 / 恢复。
