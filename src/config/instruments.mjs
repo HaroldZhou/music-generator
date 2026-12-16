@@ -30,9 +30,9 @@ const S = (bank, lo, hi, gain = 1, transpose = 0) => ({ bank, lo, hi, gain, tran
 const POP = {
   piano: {
     group: 'pop', label: '三角钢琴', labelEn: 'Grand Piano', kind: 'sample',
-    articulations: { [ART.LONG]: [S('piano', 21, 108)] },
-    range: [21, 108], gain: 0.58, pan: -0.30, send: 0.20, release: 0.45, velCurve: 1.0,
-    note: 'VCSL Steinway B：42 根音 × 3 力度层 × 多 RR',
+    articulations: { [ART.LONG]: [S('pianoSalamander', 21, 108)] },
+    range: [21, 108], gain: 0.46, pan: -0.30, send: 0.20, release: 0.45, velCurve: 1.0, calib: true,
+    note: 'Salamander Grand Piano V3（Yamaha C5，16 力度层，CC-BY 3.0）- 16 根音 × 16 层',
   },
   epiano: {
     group: 'pop', label: '电钢琴', labelEn: 'FM Electric Piano', kind: 'sample',

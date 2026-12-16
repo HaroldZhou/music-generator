@@ -10,6 +10,7 @@
 >   命令自检、七首渲染验收、拍号、分轨抵消（−152dBFS）、**母带交付**（LUFS/真峰）、过门、**七首**回归基线。
 > - 标杆曲 jrock 现状（seed 42）：**LUFS −14.4**、真峰 **−0.96 dBTP**、Crest **15**、LRA **9.8**、谱质心 **657Hz**、相关度 **0.62**。
 > - 母带口径：**EBU R128 积分 LUFS**（不再是整段 RMS）+ **4× 过采样真峰限幅 ≤ −1 dBTP**；新增**房间底噪**返回轨（安静段从数字静音 −240dBFS 变成 −82dBFS）。`--bits 24` 出 24bit，`--key D3` 整曲移调。
+> - 钢琴已换 **Salamander Grand Piano V3**（Yamaha C5，**16 力度层**，CC-BY 3.0，署名见 [`docs/sample-upgrade.md`](docs/sample-upgrade.md)）；jrock 相关度 0.62→**0.70**（参照 0.68）。
 > - 下文 v1.1–v1.38 是**逐版本历史**（做了什么/为什么）；**当前还剩什么只看
 >   [`docs/optimization-master.md`](docs/optimization-master.md)**，规则与实现状态看
 >   [`docs/composition-craft.md`](docs/composition-craft.md)，音源升级路线看

@@ -75,6 +75,35 @@ Spitfire Audio、Orchestral Tools、Toontrack EZ 系列、Native Instruments Kon
 5. 跑 `npm run check:samples`（逐文件 stat）→ `npm test`。
 6. 用 `npm run ref` / `npm run hf` 对比 2k/4k 八度带，确认真的补上了再提交。
 
+## v1.40 已接入：Salamander Grand Piano V3（16 层）
+
+已按上面的步骤落地：`samples/salamander/piano/` 下 256 个样本（16 根音 × **16 力度层**，
+48kHz/24bit FLAC 源 → 转 44.1kHz/16bit WAV），manifest 新增 `pianoSalamander` bank，
+`POP.piano` 已切换到它。
+
+| 指标（jrock vs RADWIMPS） | VCSL Steinway B（3 层） | Salamander（16 层，calib + gain 0.46） | 参照 |
+|---|---|---|---|
+| 相关度 | 0.62 | 0.62 | 0.68 |
+| 1kHz 带 | 11.3% | **10.0%** | 9.9% |
+| 500Hz 带 | 17.2% | **15.7%** | 14.6% |
+| 2kHz 带 | 3.3% | 3.2% | 9.7% |
+| 4kHz 带 | 1.3% | 1.3% | 4.4% |
+| Crest | 15.0 | **15.6** | 10.2 |
+
+结论：**中频平衡更贴近参照**（500Hz 17.2→15.7、1kHz 11.3→10.0），力度层 3→16
+的收益主要在“中弱奏不再靠增益插值”（听感，静态频段指标看不出来）。
+2–4kHz 缺口**没有被钢琴补上**——说明那块缺口来自吉他/镲片/房间声，不是钢琴。
+调参教训：新样本必须先 `calib: true`（把各层录音电平拉平），否则稀疏段落会
+因为钢琴电平偏低而把 LRA 从 16 拉到 28.9；校准后再用 `gain` 配合参照相关度定档。
+
+**授权（CC-BY 3.0，必须署名）**：
+> Piano samples: "Salamander Grand Piano V3" by Alexander Holm, CC BY 3.0
+> (https://creativecommons.org/licenses/by/3.0/)
+
+重新获取方法：`node tools/import_salamander.mjs samples/salamander/piano`
+（先按 sfzinstruments 页面下载、用 ffmpeg 转 44.1k/16bit；`samples/` 不入库，
+所以新克隆需要重跑一次）。
+
 ## 为什么这次没有直接换音源
 
 本机 shell 在调研时段只有部分外网可达（GitHub/Archive 的 HEAD 请求成功，但大文件下载

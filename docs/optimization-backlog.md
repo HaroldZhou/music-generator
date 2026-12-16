@@ -3489,3 +3489,38 @@ jrock 在样本峰 −0.54dBFS 时真峰已经是 **+0.79 dBTP**（4× 过采样
 2. **激励器**（把 300–2500Hz 的谐波饱和后叠到 2–4k）：只做了方案与离线验证思路，
    没有贸然进主线——它改善 2–4k 的同时会抬高平坦度，必须先有验收口径。
 3. 文档数字（RMS/LUFS/Crest）仍需人工维护；`check_scripts` 只能保证命令可解析。
+
+## 44. v1.40（2026-12-16）：换掉钢琴音源（Salamander 16 层）
+
+### 44.1 做了什么
+
+按 [`docs/sample-upgrade.md`](sample-upgrade.md) 的第一优先级执行：
+下载 Salamander Grand Piano V3（CC-BY 3.0，Alexander Holm）的 16bit/44.1k 版本
+（256 个 FLAC，16 根音 × **16 力度层**），用 ffmpeg 转成 44.1k/16bit WAV，
+`tools/import_salamander.mjs` 生成 `pianoSalamander` bank（80 个 bank / 2688 文件 / 2.42GB）。
+
+### 44.2 结果（jrock vs RADWIMPS）
+
+| 指标 | VCSL 3 层 | Salamander 16 层 | 参照 |
+|---|---|---|---|
+| 500Hz 带 | 17.2% | **15.7%** | 14.6% |
+| 1kHz 带 | 11.3% | **10.0%** | 9.9% |
+| 2kHz / 4kHz | 3.3 / 1.3 | 3.2 / 1.3 | 9.7 / 4.4 |
+| 相关度 | 0.62 | 0.62 | 0.68 |
+| Crest | 15.0 | 15.6 | 10.2 |
+
+**中频平衡更贴近参照，2–4k 缺口没变**——证明那块缺口来自吉他/镲片/房间声，
+不是钢琴。这也修正了 §43 里“换音源能补 2–8k”的乐观预期。
+
+### 44.3 一个必须记住的坑
+
+新样本 bank 必须 `calib: true`（把各力度层的录音电平拉平）。第一次没开：
+pop 的稀疏段落里钢琴比原来低 6–8dB，LRA 从 16 直接飙到 **28.9**——
+不是编曲变了，是**同一件乐器在不同段落响度不一致**。校准后 LRA 回到 16.1，
+再用 `gain: 0.46` 把相关度定回 0.62（0.58 时钢琴偏响，相关度掉到 0.57）。
+
+### 44.4 复现与授权
+
+`samples/` 不入库，新克隆需重跑：下载 → `ffmpeg -ar 44100 -sample_fmt s16` →
+`node tools/import_salamander.mjs samples/salamander/piano`。
+署名（CC-BY 3.0 强制要求）写在 [`docs/sample-upgrade.md`](sample-upgrade.md) 与 README。

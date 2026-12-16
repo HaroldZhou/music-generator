@@ -13,3 +13,5 @@ __pycache__/
 .DS_Store
 # 早期个人脚本（本地保留，不入库）
 ember_compose.mjs
+# 本地工具（ffmpeg 等），不入库
+.tools/
