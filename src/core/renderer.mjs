@@ -34,7 +34,13 @@ export function renderScore(score, opts) {
   // 而 raw 会把混响也一起跳过，那就不是母带的输入了。
   const skipMaster = !!opts.skipMaster;
   const total = Math.ceil(score.duration * sr);
-  const mixCfg = MIX[score.mix || 'pop'];
+  // 曲目级母带覆盖：同一套混响/宽度可以配不同的响度目标。
+  // tide/ember 与交响共用 'orch' 的长混响，但它们是流行抒情曲，不该按交响的 −18 LUFS 交付。
+  // 注意要浅拷贝：直接改 MIX 里的对象会污染后续渲染（七首连渲时顺序相关）。
+  const baseMix = MIX[score.mix || 'pop'];
+  const mixCfg = score.masterOverrides
+    ? { ...baseMix, master: { ...baseMix.master, ...score.masterOverrides } }
+    : baseMix;
 
   // 演奏法：默认开启（乐句连奏/颤音/滑音/人性化）。谱里显式 phrasing:false 可关闭，
   // 已标记 phrased 的音符会被跳过，所以重复渲染同一份谱不会叠加处理。
@@ -302,6 +308,34 @@ export function renderScore(score, opts) {
     };
   }
 
+  // 房间底噪（v1.39）：真实录音永远有房间声/设备底噪，我们原来的安静段是
+  // **数字静音 (−240dBFS)**，20ms 帧最低 1% 与商业参照差 174dB——这是"工程文件"
+  // 与"成品"最直观的差别之一。这里加一层带限、确定性的极低电平噪声（−74dBFS 量级），
+  // 只在听感上"通电"，不改任何频段比例；作为 _roomtone 返回轨参与求和，
+  // 所以 sum(stems)=premaster 的不变量仍然成立。
+  let roomToneReturn = null;
+  const rtCfg = mixCfg.roomTone;
+  if (rtCfg && !raw) {
+    const amp = Math.pow(10, (rtCfg.dbfs != null ? rtCfg.dbfs : -74) / 20);
+    const lpA = 1 - Math.exp(-2 * Math.PI * (rtCfg.lp || 2400) / sr);
+    const hpA = 1 - Math.exp(-2 * Math.PI * (rtCfg.hp || 70) / sr);
+    let seed = ((score.seed || 1) * 2654435761) % 4294967296;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 2147483648 - 1; };
+    roomToneReturn = [new Float32Array(total), new Float32Array(total)];
+    const fade = Math.max(1, Math.round(0.05 * sr));
+    let a0 = 0, a1 = 0, b0 = 0, b1 = 0;
+    for (let i = 0; i < total; i++) {
+      a0 += lpA * (rnd() - a0); a1 += lpA * (rnd() - a1);
+      b0 += hpA * (a0 - b0); b1 += hpA * (a1 - b1);
+      let env = 1;
+      if (i < fade) env = i / fade;
+      else if (i > total - fade) env = (total - i) / fade;
+      const v0 = (a0 - b0) * amp * env, v1 = (a1 - b1) * amp * env;
+      roomToneReturn[0][i] = v0; roomToneReturn[1][i] = v1;
+      out[0][i] += v0; out[1][i] += v1;
+    }
+  }
+
   const premaster = stemBuf ? [out[0].slice(), out[1].slice()] : null;
   const stats = (raw || skipMaster) ? { skippedMaster: true } : master(out, sr, mixCfg.master);
   const result = {
@@ -323,6 +357,7 @@ export function renderScore(score, opts) {
   if (stemBuf) {
     const stems = [...stemBuf].map(([key, channels]) => ({ key, channels, kind: 'stem' }));
     if (drumRoomWet) stems.push({ key: '_drumroom', channels: drumRoomWet, kind: 'return' });
+    if (roomToneReturn) stems.push({ key: '_roomtone', channels: roomToneReturn, kind: 'return' });
     stems.push({ key: '_reverb', channels: reverbReturn, kind: 'return' });
     stems.push({ key: '_premaster', channels: premaster, kind: 'ref' });
     result.stems = stems;

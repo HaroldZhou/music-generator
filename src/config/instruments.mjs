@@ -555,14 +555,15 @@ export const GROUPS = {
   orch: ['vln1', 'vln2', 'vla', 'vc', 'cb', 'svln', 'fl', 'ob', 'cl', 'bsn', 'picc', 'hn', 'tpt', 'tbn', 'tuba', 'timp', 'bd', 'snare', 'cym', 'xyl', 'tubbell', 'tri', 'bcl', 'btbn', 'afl', 'bfl', 'marimba', 'vibes', 'gong', 'crotales'],
 };
 
-/** 混音总线预设：流行更紧、交响更宽更长混响；targetLufs 是整段 RMS 目标 */
+/** 混音总线预设：流行更紧、交响更宽更长混响；targetLufs 是**积分 LUFS**（v1.39 起） */
 export const MIX = {
   pop: {
     reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9, wetHp: 220 },
+    roomTone: { dbfs: -74, lp: 2400, hp: 70 },
     master: {
       // 与 rock 同因：−25dB / 3.5:1 实测吃 13.7dB 增益衰减，Crest 被压到 12.9。
       // 峰值锁死时 Crest 只由 RMS 决定，压缩越重 Crest 越低，副歌就没有"起来"的感觉。
-      drive: 0.07, ceiling: 0.94, width: 1.15, targetLufs: -14.5,
+      drive: 0.07, ceiling: 0.94, width: 1.15, targetLufs: -14.5, truePeakDb: -1.0,
       compress: { threshold: -20, ratio: 2.2, kneeDb: 8, attack: 0.005, release: 0.13 },
     },
   },
@@ -572,18 +573,19 @@ export const MIX = {
     // 但改它不会影响现有四首，别在这里调参后去验收里找变化。
     reverb: { seconds: 1.8, decay: 2.8, preDelay: 0.018, mix: 0.20, width: 0.95 },
     master: {
-      drive: 0.07, ceiling: 0.91, width: 1.1, targetLufs: -13.5,
+      drive: 0.07, ceiling: 0.91, width: 1.1, targetLufs: -14.5, truePeakDb: -1.0,
       compress: { threshold: -28, ratio: 3.2, kneeDb: 8, attack: 0.01, release: 0.15 },
     },
   },
   wide: {
     reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0, wetHp: 250 },
+    roomTone: { dbfs: -77, lp: 2400, hp: 60 },
     master: {
       // v1.13：原来 threshold −28 / ratio 3.2 对 trap 这种"持续低频 + 808"的素材
       // 等于用压缩器当响度工具，实测吃 13.1dB 增益衰减、Crest 掉到 12.3（参照 17.1）。
       // 改成 −22 / 2.0 / release 220ms，让压缩器跟段落而不是跟 808 的每一拍。
       // targetLufs −13 → −14：响度让 1dB 给动态，trap 的低频本来就不靠响度撑。
-      drive: 0.06, ceiling: 0.91, width: 1.7, targetLufs: -14,
+      drive: 0.06, ceiling: 0.91, width: 1.7, targetLufs: -14.5, truePeakDb: -1.0,
       compress: { threshold: -22, ratio: 2.0, kneeDb: 8, attack: 0.012, release: 0.22 },
     },
   },
@@ -602,6 +604,7 @@ export const MIX = {
     // glue 把它压回去了——但不是靠 EQ 削高频，是靠"中频不再忽大忽小"。
     musicBus: { gain: 1.0, glue: { threshold: -20, ratio: 1.8, kneeDb: 8, attack: 0.03, release: 0.25 } },
     reverb: { seconds: 1.2, decay: 3.2, preDelay: 0.008, mix: 0.12, width: 0.85, wetHp: 300 },
+    roomTone: { dbfs: -76, lp: 2600, hp: 70 },
     // v1.15：鼓组房间声（O11 的第一块，鼓组单独一条总线）。
     // 参数是照真实鼓组房间的三个特征定的，不是拍的：
     //   seconds 0.32 —— RT60 要刚好盖住主歌 8 分闭镲的 267ms 空隙，再长就盖到整小节了
@@ -623,7 +626,7 @@ export const MIX = {
       // 我们原来是 −16.5，比商业 J-rock 轻 6.3dB —— 在播放列表里会明显"小一号"。
       // 取 −12.5 是折中：既补上大部分响度差，又不追到 −10 那种把 Crest 压到 10 的程度
       // （我们的 Crest 13.2 仍比参照的 10.2 保留更多瞬态）。
-      drive: 0.07, ceiling: 0.94, width: 1.45, targetLufs: -12.5,
+      drive: 0.07, ceiling: 0.94, width: 1.45, targetLufs: -14.5, truePeakDb: -1.0,
       // v1.14：总线 EQ（jrock 专用，其它曲风不配 eq 就完全跳过）。
       //
       // 标定过程踩了两个坑，都是口径问题：
@@ -696,10 +699,11 @@ export const MIX = {
   },
   orch: {
     reverb: { seconds: 3.2, decay: 2.2, preDelay: 0.028, mix: 0.30, width: 1.0, wetHp: 120 },
+    roomTone: { dbfs: -80, lp: 2000, hp: 50 },
     master: {
       // 1.35 的 M/S 加宽把单声道损失推到 −1.7dB（参照 −1.1）。交响的宽度应该来自
       // 声部摆位（一提左、大提右）和厅堂混响，不该靠相位差硬撑。
-      drive: 0.06, ceiling: 0.92, width: 1.1, targetLufs: -16,
+      drive: 0.06, ceiling: 0.92, width: 1.1, targetLufs: -18.0, truePeakDb: -1.0,
     },
   },
 };

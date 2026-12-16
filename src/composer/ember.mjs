@@ -261,6 +261,7 @@ export function composeEmber(opt = {}) {
 
   return {
     name: 'ember', mix: 'orch', tempo, keyMidi: KEY, scale: 'minor',
+    masterOverrides: { targetLufs: -14.5, truePeakDb: -1.0 },
     meter, barBeats, barSec: bar,
     fills: fillLog,
     harmony: grid.map((g, i) => {

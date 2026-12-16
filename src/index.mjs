@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SampleLibrary } from './core/sample-library.mjs';
 import { renderScore } from './core/renderer.mjs';
-import { encodeWav16 } from './core/wav.mjs';
+import { encodeWav16, encodeWav24 } from './core/wav.mjs';
 import { composePop } from './composer/pop.mjs';
 import { composeOrchestra } from './composer/orchestra.mjs';
 import { composeEmber } from './composer/ember.mjs';
@@ -26,20 +26,54 @@ import { composeJrock } from './composer/jrock.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'out');
 
+// 全局渲染选项（main() 里从命令行解析）：--key 移调、--bits 16|24 位深
+let KEY_TARGET = null;
+let OUT_BITS = 16;
+
 function arg(name, def) {
   const i = process.argv.indexOf('--' + name);
   return i > 0 ? process.argv[i + 1] : def;
 }
 
+// --key：整曲移调。曲式/和声度数不变，只把所有音的音高平移，
+// 解决"五首全在 D/A 两个调"的专辑同质问题（v1.39）。
+const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function parseKey(s) {
+  if (s == null) return null;
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  const m = /^([A-Ga-g])([#b♯♭]?)(-?\d+)$/.exec(s.trim());
+  if (!m) return null;
+  let pc = NOTE_PC[m[1].toUpperCase()];
+  if (m[2] === '#' || m[2] === '♯') pc += 1;
+  if (m[2] === 'b' || m[2] === '♭') pc -= 1;
+  return 12 * (parseInt(m[3], 10) + 1) + pc;
+}
+function transposeScore(score, targetKey) {
+  if (targetKey == null || score.keyMidi == null) return score;
+  const semis = targetKey - score.keyMidi;
+  if (!semis) return score;
+  for (const n of score.notes) if (typeof n.midi === 'number') n.midi += semis;
+  score.keyMidi += semis;
+  if (score.harmony) for (const h of score.harmony) if (h && typeof h.root === 'number') h.root += semis;
+  // 移调后音域可能越界：只告警，不偷偷改音（改音等于改和声）
+  const lo = Math.min(...score.notes.filter(n => typeof n.midi === 'number').map(n => n.midi));
+  const hi = Math.max(...score.notes.filter(n => typeof n.midi === 'number').map(n => n.midi));
+  if (lo < 21 || hi > 108) console.log(`    ⚠ 移调后音域 ${lo}–${hi} 超出钢琴范围，检查采样覆盖`);
+  return score;
+}
+
 function renderOne(score, lib, tag) {
+  if (KEY_TARGET != null) score = transposeScore(score, KEY_TARGET);
+  if (KEY_TARGET != null) tag += `_key${KEY_TARGET}`;
   process.stdout.write(`  ${tag}: ${score.notes.length} notes, ${score.duration.toFixed(1)}s ... `);
   const t = Date.now();
   const audio = renderScore(score, { library: lib });
-  const wav = encodeWav16(audio);
-  const file = join(OUT, `${tag}.wav`);
+  const wav = OUT_BITS === 24 ? encodeWav24(audio) : encodeWav16(audio);
+  const file = join(OUT, `${tag}${OUT_BITS === 24 ? '.hq' : ''}.wav`);
   writeFileSync(file, wav);
   writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({
     name: tag, tempo: score.tempo, barSec: score.barSec || (60 / score.tempo) * 4, mix: score.mix,
+    masterOverrides: score.masterOverrides || null,
     meter: score.meter || '4/4', barBeats: score.barBeats || 4,
     bars: score.bars || null,
     // 调式与主音：analyze_harmony 要靠它决定罗马数字的大小写（小调的 V 是大三）
@@ -60,6 +94,10 @@ function renderOne(score, lib, tag) {
   console.log(`    峰值 ${(s.peak).toFixed(2)}  RMS ${s.rmsDb.toFixed(1)} dB  ` +
               `压缩 ${s.gainReductionDb != null ? s.gainReductionDb.toFixed(1) : 0} dB  ` +
               `响度补偿 ${s.loudnessGainDb != null ? s.loudnessGainDb.toFixed(1) : 0} dB`);
+  if (s.lufs != null) {
+    console.log(`    LUFS ${s.lufs.toFixed(1)}（目标 ${s.target ?? '—'}）  真峰 ${s.truePeakDb.toFixed(2)} dBTP` +
+                `（目标 ≤ ${s.targetTruePeakDb}）`);
+  }
   console.log(`    音符 ${s.notes}  声部 ${s.instruments.length}  演奏法处理 ${s.phrased || 0} 音`);
   console.log(`    使用乐器: ${s.instruments.join(', ')}`);
   // v1.38：采样兜底必须是 0。非 0 说明这个音没拿到采样、被正弦顶替了，
@@ -72,8 +110,7 @@ function renderOne(score, lib, tag) {
 
 function main() {
   mkdirSync(OUT, { recursive: true });
-  const lib = new SampleLibrary();
-  const stats = lib.stats();
+  const lib = new SampleLibrary();  const stats = lib.stats();
   console.log(`采样库: ${stats.length} banks / ${stats.reduce((a, b) => a + b.files, 0)} files`);
   console.log(`  多力度层 banks: ${stats.filter(s => s.vels > 1).length}, 多根音 banks: ${stats.filter(s => s.roots > 1).length}`);
 
@@ -82,6 +119,10 @@ function main() {
   const seedArg = arg('seed', null);
   const seed = seedArg == null ? (Date.now() % 1000000) : parseInt(seedArg, 10);
   console.log(`seed: ${seed}（用 --seed N 可复现）`);
+  KEY_TARGET = parseKey(arg('key', null));
+  OUT_BITS = parseInt(arg('bits', '16'), 10) === 24 ? 24 : 16;
+  if (KEY_TARGET != null) console.log(`移调: --key -> MIDI ${KEY_TARGET}（文件名带 _key 后缀）`);
+  if (OUT_BITS === 24) console.log('输出: 24bit PCM（文件名带 .hq 后缀）');
 
   const only = which && which !== 'all' ? which : null;
   const want = (name) => !only || only === name;

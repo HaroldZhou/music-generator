@@ -375,6 +375,8 @@ export function composeTide(opt = {}) {
 
   return {
     name: 'tide', mix: 'orch', tempo, keyMidi: KEY, scale: 'minor',
+    // 借 'orch' 的长混响，但按流行抒情曲的 −14.5 LUFS 交付（不是交响的 −18）
+    masterOverrides: { targetLufs: -14.5, truePeakDb: -1.0 },
     meter, barBeats, barSec: bar,
     fills: fillLog,
     harmony: grid.map((g, i) => {

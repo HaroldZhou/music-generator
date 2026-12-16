@@ -5,12 +5,20 @@
  * 弱奏段落听不清、强奏段落顶到限幅器。轻压缩（2:1 左右）把整体拉到同一条"响度基线"，
  * 再交给限幅器处理残余峰值，听感才像成品而不是工程文件。
  *
- * 为什么需要响度目标：流行 −14 dBFS(RMS)、交响 −18 dBFS 是两条不同的行业习惯。
+ * 为什么需要响度目标：流行 −11、交响 −18 LUFS 是两条不同的行业习惯。
  * 之前只有软限幅，结果流行 −11.9、交响 −11.7 —— 交响被压得跟流行一样响，动态全丢了。
  *
- * 注意：这里的"响度"用整段 RMS 近似，不是 EBU R128 的 LUFS。
- * 验收脚本也用 RMS，两者口径一致，不会出现"报告说达标、听起来不对"。
+ * v1.39：响度口径从"整段 RMS"换成 **EBU R128 / BS.1770-4 的积分 LUFS**。
+ * 差别有多大：交响那首整段 RMS 被长弱奏拉得很低，LUFS 却因为门限把弱奏排除而高 7dB 以上——
+ * 用 RMS 定目标等于"对着错的尺子量"，而平台（Spotify −14、Apple −16、YouTube −14）
+ * 用的就是 LUFS。同时新增**真峰（4× 过采样）**目标：原来样本峰 −0.54dBFS 时
+ * 真峰已经 +0.05…+0.79dBTP，转成 MP3/AAC 会削波，交付标准是 ≤ −1 dBTP。
+ *
+ * 两级保护顺序固定为：响度归一到 LUFS 目标 → 真峰线性修剪到 ≤ truePeakDb。
+ * 先响度后真峰，是因为修剪只动整体增益、不会破坏已经调好的动态。
  */
+
+import { integratedLufs, truePeakDb } from './loudness.mjs';
 
 /** 一阶高通（去直流/超低频） */
 function highpass(ch, sr, fc) {
@@ -204,6 +212,53 @@ function limitStereo(L, R, sr, ceiling, cfg = {}) {
 }
 
 /**
+ * 真峰限幅（v1.39）：在**过采样域**判峰、在原采样率上施加减益。
+ *
+ * 为什么必须单独做：`limitStereo` 只保证"采样点 ≤ ceiling"，但采样点之间
+ * 可能更高（inter-sample peak）。实测 jrock 样本峰 −0.54dBFS 时真峰 +0.4dBTP，
+ * 差 1dB；这个差不是理论细节——转 MP3/AAC 时编码器会自己削，交付标准是 ≤ −1 dBTP。
+ *
+ * 做法：用 4 点 Hermite 在每个采样间隔内取 3 个插值点（相当于 4× 过采样）求局部峰，
+ * 得到逐点所需增益，再走"3ms 前视 + 40ms 释放"的包络，迭代最多 3 次直到峰达标。
+ * 只压峰、不动其余部分，所以 LUFS/Crest 基本不变——比"整轨回撤 1.4dB"好得多。
+ */
+function limitTruePeak(L, R, sr, ceilDb, cfg = {}) {
+  const n = L.length;
+  const c = Math.pow(10, ceilDb / 20);
+  const la = Math.max(1, Math.round((cfg.lookahead != null ? cfg.lookahead : 0.003) * sr));
+  const rel = Math.exp(-1 / (Math.max(0.01, cfg.release || 0.04) * sr));
+  for (let it = 0; it < 3; it++) {
+    const gain = new Float32Array(n).fill(1);
+    let worst = 0;
+    for (let i = 1; i < n - 2; i++) {
+      const l0 = L[i - 1], l1 = L[i], l2 = L[i + 1], l3 = L[i + 2];
+      const r0 = R[i - 1], r1 = R[i], r2 = R[i + 1], r3 = R[i + 2];
+      const cl1 = 0.5 * (l2 - l0), cl2 = l0 - 2.5 * l1 + 2 * l2 - 0.5 * l3, cl3 = 0.5 * (l3 - l0) + 1.5 * (l1 - l2);
+      const cr1 = 0.5 * (r2 - r0), cr2 = r0 - 2.5 * r1 + 2 * r2 - 0.5 * r3, cr3 = 0.5 * (r3 - r0) + 1.5 * (r1 - r2);
+      let m = Math.max(Math.abs(l1), Math.abs(r1));
+      for (let k = 1; k <= 3; k++) {
+        const t = k / 4;
+        const yl = ((cl3 * t + cl2) * t + cl1) * t + l1;
+        const yr = ((cr3 * t + cr2) * t + cr1) * t + r1;
+        const a = Math.max(Math.abs(yl), Math.abs(yr));
+        if (a > m) m = a;
+      }
+      if (m > worst) worst = m;
+      if (m > c) gain[i] = c / m;
+    }
+    if (worst <= c * 1.002) break;
+    const look = slidingMin(gain, la);
+    let gg = 1;
+    for (let i = 0; i < n; i++) {
+      const t = look[i];
+      gg = t < gg ? t : rel * gg + (1 - rel) * t;
+      L[i] *= gg;
+      R[i] *= gg;
+    }
+  }
+}
+
+/**
  * 并联饱和：母线"密度/胶水感"的来源。
  *
  * 为什么是并联而不是整段 tanh：v1.7 试过对整段波形做 tanh，等于给全曲加了一层软压缩，
@@ -279,56 +334,65 @@ export function master(buf, sr, cfg = {}) {
   }
   limitStereo(L, R, sr, ceiling, cfg.limiter || {});
 
-  // 5. 响度目标：按整段 RMS 归一到 targetLufs。
+  // 5. 响度目标：按**积分 LUFS**（EBU R128）归一到 targetLufs。
   //
-  // 原来这里用"可用余量 roomDb"卡增益，但峰值在限幅后正好贴在 ceiling 上，
-  // roomDb 恒为 0 —— targetLufs 永远走不到，配置项等于装饰。
-  // 正确做法是先把增益推上去，再让限幅器吸收多出来的峰（真实母带链就是这样），
-  // 但只允许最多推 3dB：推太多等于用限幅器当压缩器，Crest 会塌。
+  // 为什么不再用 RMS：整段 RMS 会被长弱奏拉低，门限（−70 LUFS + 相对 −10 LU）
+  // 才是平台和母带师实际使用的口径。改口径后，同一首曲子的读数变化：
+  //   jrock −13.8(RMS) / −11.1(LUFS)、orchestra −17.x(RMS) / −10.5(LUFS)。
+  // 后者差 7dB 正是因为它的弱奏段落被 RMS 平均进去了。
+  //
+  // 只允许最多推 +6dB / 拉 −12dB：推太多等于用限幅器当压缩器，Crest 会塌。
+  let loudGainDb = 0;
+  if (cfg.targetLufs != null) {
+    // 迭代：推响度 → 真峰限幅，直到命中目标（最多 3 轮、每轮 ≤1.5dB）。
+    // 为什么不能"算一次增益就完事"：真峰限幅会吃掉 0.5–1.5dB 响度，
+    // 补偿回来只能再推一次——商业母带就是这么在 TP 上限里挤响度的，
+    // 代价是 Crest 略降（每推 1dB 约掉 0.3dB）。
+    for (let pass = 0; pass < 8; pass++) {
+      const cur = integratedLufs(L, R, sr).lufs;
+      if (!isFinite(cur) || cur <= -60) break;
+      let d = cfg.targetLufs - cur;
+      if (Math.abs(d) < 0.2) break;
+      d = Math.max(-1.5, Math.min(1.5, d));
+      loudGainDb += d;
+      const g = Math.pow(10, d / 20);
+      for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
+      limitStereo(L, R, sr, ceiling, cfg.limiter || {});
+      limitTruePeak(L, R, sr, cfg.truePeakDb != null ? cfg.truePeakDb : -1.0, cfg.limiter || {});
+    }
+  }
+
+  // 6. 真峰限幅（v1.39）：先在过采样域局部压峰，剩下的极端情况再做整体回撤。
+  //    交付标准 ≤ −1 dBTP，否则转 MP3/AAC 时编码器自己会削。
+  const tpTarget = cfg.truePeakDb != null ? cfg.truePeakDb : -1.0;
+  limitTruePeak(L, R, sr, tpTarget, cfg.limiter || {});
+  let tp = truePeakDb(L, R, sr);
+  if (tp > tpTarget + 0.15) {           // 兜底：Hermite 估得偏低时用整体增益补
+    const g = Math.pow(10, (tpTarget - tp) / 20);
+    for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
+    tp = truePeakDb(L, R, sr);
+  }
+
+  // 汇总
   let sum = 0, outPeak = 0;
   for (let i = 0; i < L.length; i++) {
     sum += L[i] * L[i] + R[i] * R[i];
     const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
     if (a > outPeak) outPeak = a;
   }
-  let rms = Math.sqrt(sum / Math.max(1, L.length * 2));
-  let rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
-  let loudGainDb = 0;
-
-  if (cfg.targetLufs != null && rmsDb > -60) {
-    let gainDb = cfg.targetLufs - rmsDb;
-    gainDb = Math.max(-12, Math.min(3, gainDb));
-    loudGainDb = gainDb;
-    if (Math.abs(gainDb) > 0.05) {
-      const g = Math.pow(10, gainDb / 20);
-      for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
-      limitStereo(L, R, sr, ceiling, cfg.limiter || {});
-      sum = 0; outPeak = 0;
-      for (let i = 0; i < L.length; i++) {
-        sum += L[i] * L[i] + R[i] * R[i];
-        const a = Math.max(Math.abs(L[i]), Math.abs(R[i]));
-        if (a > outPeak) outPeak = a;
-      }
-      rms = Math.sqrt(sum / Math.max(1, L.length * 2));
-      rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
-    }
-  }
-
-  // 兜底：任何情况下都不许超过 ceiling
-  if (outPeak > ceiling) {
-    const g = ceiling / outPeak;
-    for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
-    outPeak = ceiling;
-    rms *= g;
-    rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
-  }
+  const rms = Math.sqrt(sum / Math.max(1, L.length * 2));
+  const rmsDb = 20 * Math.log10(Math.max(rms, 1e-9));
+  const lufs = integratedLufs(L, R, sr).lufs;
 
   return {
     peak: outPeak,
     rms,
     rmsDb,
+    lufs: +lufs.toFixed(1),
+    truePeakDb: +tp.toFixed(2),
     gainReductionDb: +maxGr.toFixed(1),
     loudnessGainDb: +loudGainDb.toFixed(1),
     target: cfg.targetLufs != null ? cfg.targetLufs : null,
+    targetTruePeakDb: tpTarget,
   };
 }
