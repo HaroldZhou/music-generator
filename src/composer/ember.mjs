@@ -8,7 +8,7 @@
  * 结构：56 小节，约 133 秒。
  *   intro 4 | verse 8 | pre 4 | chorus 8 | verse2 8 | chorus2 8 | bridge 4 | chorus3 8 | outro 4
  */
-import { SCALES, realizeProgression, spreadProgression, chordNotes, colorChord, meterSpec, grooveFromMeter, sixteenthsOk, rng, clamp } from './theory.mjs';
+import { SCALES, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, voiceLeadChord, meterSpec, grooveFromMeter, sixteenthsOk, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 import { FILLS, pickFill } from './fills.mjs';
 
@@ -121,7 +121,7 @@ export function composeEmber(opt = {}) {
         plan: PLANS[big ? 'chorus' : 'verse'][idx % 4],
         scale: SCALE, keyMidi: slice[0].key,
         register: big ? 24 : 12,
-        bars: slice.length, beat, barBeats,
+        bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
         startTime: slice[0].t0,
         chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
         velBase: big ? 0.60 : 0.46,
@@ -138,7 +138,7 @@ export function composeEmber(opt = {}) {
           motif: bank[idx % bank.length].slice().reverse().map((x) => ({ ...x, d: 2 * bank[idx % bank.length][0].d - x.d })),
           plan: ['identity', 'retro'],
           scale: SCALE, keyMidi: slice[0].key,
-          register: 12, bars: slice.length, beat, barBeats,
+          register: 12, bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
           startTime: slice[0].t0,
           chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
           velBase: 0.28, breath: 0.5, snap: 2,
@@ -161,6 +161,8 @@ export function composeEmber(opt = {}) {
     return m - 1;
   };
 
+  let prevStrVoicing = null;
+  let prevPadVoicing = null;
   for (let i = 0; i < grid.length; i++) {
     const { sec, b, t0 } = grid[i];
     const role = sec.role;
@@ -223,17 +225,23 @@ export function composeEmber(opt = {}) {
       if (hook && b === 0) add('drums', 49, t0, 0.5, 0.40, -0.3, { piece: 'crash' });
     }
 
-    /* 弦乐：副歌长音铺底（6/8 一小节一个和弦） */
+    /* 弦乐：副歌长音铺底（6/8 一小节一个和弦，声部进行就近转位） */
     if (hook) {
-      for (const m of chordNotes(c.root + 12, c.q)) {
-        add('strings', m + 12, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 3.2 });
+      prevStrVoicing = voiceLeadChord(prevStrVoicing, c.root + 24, triadOf(c.q), 64, 92);
+      for (const m of prevStrVoicing) {
+        add('strings', m, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 3.2 });
       }
+    } else {
+      prevStrVoicing = null;
     }
-    /* 垫底：副歌与桥段 */
+    /* 垫底：副歌与桥段（声部进行就近转位） */
     if (hook || role === 'bridge') {
-      for (const m of chordNotes(c.root + 12, c.q)) {
+      prevPadVoicing = voiceLeadChord(prevPadVoicing, c.root + 12, c.q, 60, 84);
+      for (const m of prevPadVoicing) {
         add('pad', m, t0, bar * 0.96, 0.36, 0.45, { art: 'long', gain: 0.42, hp: 260 });
       }
+    } else {
+      prevPadVoicing = null;
     }
 
     /* 过门 */

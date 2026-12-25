@@ -1,7 +1,7 @@
 import { FILLS, pickFill } from '../src/composer/fills.mjs';
 import {
   NOTE_NAMES, midiToName, nameToMidi, SCALES, CHORDS, PROGRESSIONS, degreeToMidi,
-  chordNotes, chordBass, invertChord, harmonicFunction, triadQuality, chordAt,
+  chordNotes, chordBass, invertChord, voiceLeadChord, borrowedChord, harmonicFunction, triadQuality, chordAt,
   secondaryDominant, transposeKey, commonChords, intervalClass, checkParallels,
   checkLeadingTone, checkVoiceLeading, RHYTHM_PATTERNS, rhythmPattern, parseMeter,
   METERS, meterSpec, grooveFromMeter, sixteenthsOk, beatSeconds, barSeconds, gridPositions, swingPositions, rng, pick, clamp,
@@ -65,9 +65,16 @@ eq(triadQuality(SCALES.major, 6), 'dim', 'vii dim'); eq(triadQuality(SCALES.mino
 for (let d = 0; d < 7; d++) ok(['maj','min','dim','aug'].includes(triadQuality(SCALES.major, d)), 'quality valid ' + d);
 eq(chordAt(60, SCALES.major, 0).quality, 'maj', 'chordAt I'); eq(chordAt(60, SCALES.major, 4).function, 'D', 'chordAt V D');
 
-// 5. 次级属/转调/共同和弦
+// 5. 次级属/借用和弦/转调/共同和弦/声部进行选排列
 const sd = secondaryDominant(60, SCALES.major, 4); eq(sd.quality, 'dom7', 'secondary quality');
 eq(((sd.root % 12) + 12) % 12, 2, 'secondary root D');
+const brIv = borrowedChord(60, 'iv'); eq(brIv.q, 'min', 'borrowed iv min'); eq(brIv.root, 65, 'borrowed iv root F');
+const brB6 = borrowedChord(60, 'bVI'); eq(brB6.q, 'maj', 'borrowed bVI maj'); eq(brB6.root, 68, 'borrowed bVI root Ab');
+const vl1 = voiceLeadChord(null, 60, 'maj', 55, 79);
+const vl2 = voiceLeadChord(vl1, 65, 'maj', 55, 79);
+ok(vl2.every((m) => m >= 55 && m <= 79), 'voiceLeadChord within range');
+const vlJump = vl1.reduce((s, m, idx) => s + Math.abs(m - vl2[idx]), 0);
+ok(vlJump <= 6, 'voiceLeadChord minimal voice movement got ' + vlJump);
 eq(transposeKey(60, 2), 62, 'transposeKey');
 const cc = commonChords(60, 'major', 67, 'major'); ok(cc.length >= 4, 'commonChords C/G >=4 got ' + cc.length);
 
@@ -97,6 +104,10 @@ eq(meterSpec('8/16').accents, [0, 0.75, 1.5], 'meterSpec 8/16 3+3+2');
 eq(meterSpec('4/8').barBeats, 2, 'meterSpec 4/8 与 2/4 同长');
 eq(meterSpec('8/8').barBeats, 4, 'meterSpec 8/8 与 4/4 同长');
 eq(meterSpec('16/16').barBeats, 4, 'meterSpec 16/16 与 4/4 同长');
+ok(meterSpec('6/8').compound === true, 'meterSpec 6/8 为复合拍');
+ok(meterSpec('12/8').compound === true, 'meterSpec 12/8 为复合拍');
+ok(meterSpec('4/4').compound === false, 'meterSpec 4/4 非复合拍');
+ok(meterSpec('8/8').compound === false, 'meterSpec 8/8 非复合拍');
 ok(meterSpec('8/8').accents.length !== meterSpec('4/4').accents.length, '8/8 与 4/4 长度相同但分组不同');
 ok(Object.keys(METERS).every((m) => {
   const s = meterSpec(m);

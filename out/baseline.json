@@ -2,34 +2,34 @@
  "pop": {
   "file": "pop.wav",
   "seconds": 117.5,
-  "peak": 0.809,
-  "rmsDb": -18.8,
+  "peak": 0.805,
+  "rmsDb": -18.9,
   "crestDb": 17,
-  "lra": 29.3,
-  "centroidHz": 662,
-  "flatness": 0.0027,
-  "hfSlope": -6,
-  "sideMidDb": -12,
-  "monoLossDb": -0.3,
-  "corr": 0.88,
-  "onsetPerSec": 4.47,
+  "lra": 28.7,
+  "centroidHz": 583,
+  "flatness": 0.00157,
+  "hfSlope": -7.6,
+  "sideMidDb": -12.4,
+  "monoLossDb": -0.2,
+  "corr": 0.89,
+  "onsetPerSec": 3.57,
   "thickRatio": 0.68,
   "bands": [
    {
     "f": 20,
-    "pct": 24.7
+    "pct": 25.3
    },
    {
     "f": 63,
-    "pct": 21.6
+    "pct": 22.6
    },
    {
     "f": 125,
-    "pct": 6.3
+    "pct": 6.2
    },
    {
     "f": 250,
-    "pct": 2.9
+    "pct": 3
    },
    {
     "f": 500,
@@ -37,33 +37,33 @@
    },
    {
     "f": 1000,
-    "pct": 9.2
+    "pct": 9
    },
    {
     "f": 2000,
-    "pct": 4.2
+    "pct": 3.7
    },
    {
     "f": 4000,
-    "pct": 1.5
+    "pct": 1.1
    },
    {
     "f": 8000,
-    "pct": 0.4
+    "pct": 0.2
    },
    {
     "f": 16000,
-    "pct": 0.1
+    "pct": 0
    }
   ],
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 15
+    "pct": 14.7
    },
    {
     "f": 63,
-    "pct": 27.1
+    "pct": 28.2
    },
    {
     "f": 125,
@@ -71,23 +71,23 @@
    },
    {
     "f": 250,
-    "pct": 3.6
+    "pct": 3.8
    },
    {
     "f": 500,
-    "pct": 24.3
+    "pct": 24.4
    },
    {
     "f": 1000,
-    "pct": 13.4
+    "pct": 13.2
    },
    {
     "f": 2000,
-    "pct": 5
+    "pct": 4.6
    },
    {
     "f": 4000,
-    "pct": 2.2
+    "pct": 1.9
    },
    {
     "f": 8000,
@@ -102,17 +102,17 @@
  "orchestra": {
   "file": "orchestra.wav",
   "seconds": 83.5,
-  "peak": 0.376,
+  "peak": 0.365,
   "rmsDb": -23.5,
-  "crestDb": 15,
-  "lra": 33.4,
-  "centroidHz": 905,
+  "crestDb": 14.7,
+  "lra": 33.3,
+  "centroidHz": 903,
   "flatness": 0.00027,
   "hfSlope": -11.2,
   "sideMidDb": -4.8,
   "monoLossDb": -1.2,
   "corr": 0.52,
-  "onsetPerSec": 9.66,
+  "onsetPerSec": 9.63,
   "thickRatio": 0.96,
   "bands": [
    {
@@ -121,7 +121,7 @@
    },
    {
     "f": 63,
-    "pct": 11.3
+    "pct": 11.4
    },
    {
     "f": 125,
@@ -133,7 +133,7 @@
    },
    {
     "f": 500,
-    "pct": 12.4
+    "pct": 12.3
    },
    {
     "f": 1000,
@@ -163,19 +163,19 @@
    },
    {
     "f": 63,
-    "pct": 5.6
+    "pct": 5.7
    },
    {
     "f": 125,
-    "pct": 12.8
+    "pct": 12.6
    },
    {
     "f": 250,
-    "pct": 13.4
+    "pct": 13.3
    },
    {
     "f": 500,
-    "pct": 12.1
+    "pct": 12.4
    },
    {
     "f": 1000,
@@ -202,30 +202,30 @@
  "trap": {
   "file": "trap.wav",
   "seconds": 166.6,
-  "peak": 0.677,
+  "peak": 0.7,
   "rmsDb": -16.9,
-  "crestDb": 13.5,
-  "lra": 32.6,
-  "centroidHz": 558,
-  "flatness": 0.00178,
-  "hfSlope": -12.5,
-  "sideMidDb": -11.1,
+  "crestDb": 13.8,
+  "lra": 31.8,
+  "centroidHz": 523,
+  "flatness": 0.00203,
+  "hfSlope": -16.3,
+  "sideMidDb": -11.2,
   "monoLossDb": -0.3,
   "corr": 0.86,
-  "onsetPerSec": 5,
+  "onsetPerSec": 4.69,
   "thickRatio": 0.94,
   "bands": [
    {
     "f": 20,
-    "pct": 52.8
+    "pct": 52
    },
    {
     "f": 63,
-    "pct": 14.3
+    "pct": 14.5
    },
    {
     "f": 125,
-    "pct": 8.7
+    "pct": 8.8
    },
    {
     "f": 250,
@@ -233,23 +233,23 @@
    },
    {
     "f": 500,
-    "pct": 5.8
+    "pct": 6.6
    },
    {
     "f": 1000,
-    "pct": 9.6
+    "pct": 9.9
    },
    {
     "f": 2000,
-    "pct": 2.9
+    "pct": 2.8
    },
    {
     "f": 4000,
-    "pct": 2.6
+    "pct": 2.4
    },
    {
     "f": 8000,
-    "pct": 1
+    "pct": 0.7
    },
    {
     "f": 16000,
@@ -259,15 +259,15 @@
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 24.6
+    "pct": 24.2
    },
    {
     "f": 63,
-    "pct": 17.3
+    "pct": 17.2
    },
    {
     "f": 125,
-    "pct": 10.5
+    "pct": 11.3
    },
    {
     "f": 250,
@@ -275,73 +275,73 @@
    },
    {
     "f": 500,
-    "pct": 9
+    "pct": 10.1
    },
    {
     "f": 1000,
-    "pct": 20
+    "pct": 20.3
    },
    {
     "f": 2000,
-    "pct": 5.4
+    "pct": 5.3
    },
    {
     "f": 4000,
-    "pct": 6.4
+    "pct": 6
    },
    {
     "f": 8000,
-    "pct": 4.6
+    "pct": 3.3
    },
    {
     "f": 16000,
-    "pct": 0.2
+    "pct": 0.1
    }
   ]
  },
  "jrock": {
   "file": "jrock.wav",
   "seconds": 93.9,
-  "peak": 0.788,
-  "rmsDb": -17.7,
-  "crestDb": 15.6,
-  "lra": 10.6,
-  "centroidHz": 632,
-  "flatness": 0.01338,
-  "hfSlope": -7.2,
-  "sideMidDb": -6.3,
-  "monoLossDb": -0.9,
-  "corr": 0.62,
-  "onsetPerSec": 9.52,
+  "peak": 0.77,
+  "rmsDb": -17.3,
+  "crestDb": 15,
+  "lra": 9.8,
+  "centroidHz": 741,
+  "flatness": 0.01291,
+  "hfSlope": -7.4,
+  "sideMidDb": -7.1,
+  "monoLossDb": -0.8,
+  "corr": 0.68,
+  "onsetPerSec": 9.62,
   "thickRatio": 0.99,
   "bands": [
    {
     "f": 20,
-    "pct": 20.1
+    "pct": 19
    },
    {
     "f": 63,
-    "pct": 22.8
+    "pct": 21.5
    },
    {
     "f": 125,
-    "pct": 17.6
+    "pct": 15.6
    },
    {
     "f": 250,
-    "pct": 8.3
+    "pct": 6.9
    },
    {
     "f": 500,
-    "pct": 15.7
+    "pct": 14
    },
    {
     "f": 1000,
-    "pct": 10
+    "pct": 15.1
    },
    {
     "f": 2000,
-    "pct": 3.2
+    "pct": 5.8
    },
    {
     "f": 4000,
@@ -359,60 +359,60 @@
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 9
+    "pct": 7.7
    },
    {
     "f": 63,
-    "pct": 13.9
+    "pct": 13
    },
    {
     "f": 125,
-    "pct": 20.1
+    "pct": 17.4
    },
    {
     "f": 250,
-    "pct": 9.8
+    "pct": 8.3
    },
    {
     "f": 500,
-    "pct": 19.5
+    "pct": 16.2
    },
    {
     "f": 1000,
-    "pct": 15.7
+    "pct": 20.9
    },
    {
     "f": 2000,
-    "pct": 6.3
+    "pct": 11.5
    },
    {
     "f": 4000,
-    "pct": 2
+    "pct": 1.9
    },
    {
     "f": 8000,
-    "pct": 2.9
+    "pct": 2.5
    },
    {
     "f": 16000,
-    "pct": 0.8
+    "pct": 0.7
    }
   ]
  },
  "tide_6-8_168": {
   "file": "tide_6-8_168.wav",
   "seconds": 131.8,
-  "peak": 0.69,
+  "peak": 0.658,
   "rmsDb": -17.2,
-  "crestDb": 14,
-  "lra": 12.8,
-  "centroidHz": 479,
-  "flatness": 0.00452,
-  "hfSlope": -9.1,
+  "crestDb": 13.5,
+  "lra": 12.9,
+  "centroidHz": 471,
+  "flatness": 0.00447,
+  "hfSlope": -10.1,
   "sideMidDb": -3.6,
   "monoLossDb": -1.6,
   "corr": 0.39,
-  "onsetPerSec": 5.52,
+  "onsetPerSec": 5.05,
   "thickRatio": 0.99,
   "bands": [
    {
@@ -421,27 +421,27 @@
    },
    {
     "f": 63,
-    "pct": 21.2
+    "pct": 21.4
    },
    {
     "f": 125,
-    "pct": 29.2
+    "pct": 29.7
    },
    {
     "f": 250,
-    "pct": 17.5
+    "pct": 17.6
    },
    {
     "f": 500,
-    "pct": 23.8
+    "pct": 23.3
    },
    {
     "f": 1000,
-    "pct": 5
+    "pct": 4.8
    },
    {
     "f": 2000,
-    "pct": 1.4
+    "pct": 1.3
    },
    {
     "f": 4000,
@@ -459,31 +459,31 @@
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 1.6
+    "pct": 1.8
    },
    {
     "f": 63,
-    "pct": 15
+    "pct": 15.5
    },
    {
     "f": 125,
-    "pct": 22
+    "pct": 22.7
    },
    {
     "f": 250,
-    "pct": 14.6
+    "pct": 14.3
    },
    {
     "f": 500,
-    "pct": 27.1
+    "pct": 26.3
    },
    {
     "f": 1000,
-    "pct": 13.2
+    "pct": 13.1
    },
    {
     "f": 2000,
-    "pct": 3.8
+    "pct": 3.7
    },
    {
     "f": 4000,
@@ -502,50 +502,50 @@
  "ember_6-8_152": {
   "file": "ember_6-8_152.wav",
   "seconds": 135.6,
-  "peak": 0.743,
-  "rmsDb": -17.6,
-  "crestDb": 15,
-  "lra": 17.6,
-  "centroidHz": 359,
-  "flatness": 0.0029,
-  "hfSlope": -9,
-  "sideMidDb": -4.5,
+  "peak": 0.648,
+  "rmsDb": -17.7,
+  "crestDb": 13.9,
+  "lra": 17,
+  "centroidHz": 374,
+  "flatness": 0.00277,
+  "hfSlope": -10.2,
+  "sideMidDb": -4.6,
   "monoLossDb": -1.3,
-  "corr": 0.48,
-  "onsetPerSec": 6.13,
+  "corr": 0.49,
+  "onsetPerSec": 5.97,
   "thickRatio": 0.93,
   "bands": [
    {
     "f": 20,
-    "pct": 31.1
+    "pct": 29.7
    },
    {
     "f": 63,
-    "pct": 22.3
+    "pct": 21
    },
    {
     "f": 125,
-    "pct": 17.3
+    "pct": 16.8
    },
    {
     "f": 250,
-    "pct": 11.9
+    "pct": 14
    },
    {
     "f": 500,
-    "pct": 9.1
+    "pct": 9.8
    },
    {
     "f": 1000,
-    "pct": 5.8
+    "pct": 6.2
    },
    {
     "f": 2000,
-    "pct": 1.4
+    "pct": 1.9
    },
    {
     "f": 4000,
-    "pct": 0.6
+    "pct": 0.5
    },
    {
     "f": 8000,
@@ -559,39 +559,39 @@
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 14.1
+    "pct": 18
    },
    {
     "f": 63,
-    "pct": 13.6
+    "pct": 12.2
    },
    {
     "f": 125,
-    "pct": 21.9
+    "pct": 19.4
    },
    {
     "f": 250,
-    "pct": 19.7
+    "pct": 18.2
    },
    {
     "f": 500,
-    "pct": 9
+    "pct": 8.5
    },
    {
     "f": 1000,
-    "pct": 15.5
+    "pct": 16.1
    },
    {
     "f": 2000,
-    "pct": 4.1
+    "pct": 5.9
    },
    {
     "f": 4000,
-    "pct": 1.2
+    "pct": 0.7
    },
    {
     "f": 8000,
-    "pct": 0.8
+    "pct": 0.7
    },
    {
     "f": 16000,
@@ -602,54 +602,54 @@
  "genre_jRock": {
   "file": "genre_jRock.wav",
   "seconds": 93,
-  "peak": 0.644,
-  "rmsDb": -17.1,
-  "crestDb": 13.2,
-  "lra": 8.8,
-  "centroidHz": 553,
-  "flatness": 0.01002,
-  "hfSlope": -7.3,
-  "sideMidDb": -2.1,
-  "monoLossDb": -2.1,
-  "corr": 0.23,
-  "onsetPerSec": 9.56,
-  "thickRatio": 0.97,
+  "peak": 0.583,
+  "rmsDb": -17.4,
+  "crestDb": 12.7,
+  "lra": 7.3,
+  "centroidHz": 753,
+  "flatness": 0.00829,
+  "hfSlope": -8.8,
+  "sideMidDb": -4.1,
+  "monoLossDb": -1.4,
+  "corr": 0.44,
+  "onsetPerSec": 9.29,
+  "thickRatio": 0.99,
   "bands": [
    {
     "f": 20,
-    "pct": 25.4
+    "pct": 20.7
    },
    {
     "f": 63,
-    "pct": 21.5
+    "pct": 17.5
    },
    {
     "f": 125,
-    "pct": 11.4
+    "pct": 9.1
    },
    {
     "f": 250,
-    "pct": 8.3
+    "pct": 7.7
    },
    {
     "f": 500,
-    "pct": 21.8
+    "pct": 20
    },
    {
     "f": 1000,
-    "pct": 7.5
+    "pct": 16.9
    },
    {
     "f": 2000,
-    "pct": 2.5
+    "pct": 6.7
    },
    {
     "f": 4000,
-    "pct": 1.1
+    "pct": 1
    },
    {
     "f": 8000,
-    "pct": 0.5
+    "pct": 0.4
    },
    {
     "f": 16000,
@@ -659,39 +659,39 @@
   "bandsPeak": [
    {
     "f": 20,
-    "pct": 12.5
+    "pct": 8.9
    },
    {
     "f": 63,
-    "pct": 20.7
+    "pct": 15.6
    },
    {
     "f": 125,
-    "pct": 9.2
+    "pct": 6.5
    },
    {
     "f": 250,
-    "pct": 11.4
+    "pct": 10.9
    },
    {
     "f": 500,
-    "pct": 26.2
+    "pct": 23.3
    },
    {
     "f": 1000,
-    "pct": 11.3
+    "pct": 20.9
    },
    {
     "f": 2000,
-    "pct": 4.1
+    "pct": 9.5
    },
    {
     "f": 4000,
-    "pct": 1.9
+    "pct": 1.8
    },
    {
     "f": 8000,
-    "pct": 2.1
+    "pct": 1.9
    },
    {
     "f": 16000,

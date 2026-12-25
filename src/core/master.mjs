@@ -19,6 +19,7 @@
  */
 
 import { integratedLufs, truePeakDb } from './loudness.mjs';
+import { biquadCoeffs, applyBiquad } from './dsp.mjs';
 
 /** 一阶高通（去直流/超低频） */
 function highpass(ch, sr, fc) {
@@ -30,71 +31,6 @@ function highpass(ch, sr, fc) {
     const y = a * (prevOut + x - prevIn);
     prevIn = x;
     prevOut = y;
-    ch[i] = y;
-  }
-}
-
-/**
- * RBJ Audio EQ Cookbook 通用双二阶（biquad）。
- *
- * 为什么总线需要 EQ：整条链原来只有 28Hz 一阶高通 + 逐音符低切，没有任何 peaking/shelf。
- * 也就是说"底鼓的顶、军鼓的箱音、吉他的鼻音、主奏的临场感"这些真实混音里 80% 的工作
- * 一个都没做——全靠"选采样 + 摆位 + 低切"回避冲突，不是主动塑形。
- * 实测 jrock 250Hz 7.6%（参照 4.6%）、500Hz 7.9%（4.8%）、1kHz 2.1%（3.6%）：
- * 中低频堆住、中频凹，合起来就是"糊且不立体"。
- *
- * 为什么自己写而不是装库：voice.mjs 已经有同一套 RBJ 公式的 hp/lp，
- * 这里补齐 peak/lowshelf/highshelf 三个 type 即可复用同样的系数推导，零依赖。
- *
- * @param {'peak'|'lowshelf'|'highshelf'} type
- * @param {number} fc 中心/转折频率
- * @param {number} sr 采样率
- * @param {number} gainDb 增益（peak 用 Q 控带宽，shelf 用 S=1）
- * @param {number} q Q 值，peak 才有意义
- */
-function biquadCoeffs(type, fc, sr, gainDb, q = 0.7071) {
-  const A = Math.pow(10, gainDb / 40);
-  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
-  const cw = Math.cos(w0);
-  const sw = Math.sin(w0);
-  const alpha = sw / (2 * q);
-  let b0, b1, b2, a0, a1, a2;
-
-  if (type === 'peak') {
-    b0 = 1 + alpha * A;
-    b1 = -2 * cw;
-    b2 = 1 - alpha * A;
-    a0 = 1 + alpha / A;
-    a1 = -2 * cw;
-    a2 = 1 - alpha / A;
-  } else if (type === 'lowshelf') {
-    const tsa = 2 * Math.sqrt(A) * alpha;
-    b0 = A * ((A + 1) - (A - 1) * cw + tsa);
-    b1 = 2 * A * ((A - 1) - (A + 1) * cw);
-    b2 = A * ((A + 1) - (A - 1) * cw - tsa);
-    a0 = (A + 1) + (A - 1) * cw + tsa;
-    a1 = -2 * ((A - 1) + (A + 1) * cw);
-    a2 = (A + 1) + (A - 1) * cw - tsa;
-  } else {
-    const tsa = 2 * Math.sqrt(A) * alpha;
-    b0 = A * ((A + 1) + (A - 1) * cw + tsa);
-    b1 = -2 * A * ((A - 1) + (A + 1) * cw);
-    b2 = A * ((A + 1) + (A - 1) * cw - tsa);
-    a0 = (A + 1) - (A - 1) * cw + tsa;
-    a1 = 2 * ((A - 1) - (A + 1) * cw);
-    a2 = (A + 1) - (A - 1) * cw - tsa;
-  }
-  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
-}
-
-/** 原地应用一个 biquad（Direct Form I，左右声道各自独立的延迟线） */
-function applyBiquad(ch, c) {
-  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  for (let i = 0; i < ch.length; i++) {
-    const x = ch[i];
-    const y = c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
-    x2 = x1; x1 = x;
-    y2 = y1; y1 = y;
     ch[i] = y;
   }
 }
@@ -160,51 +96,21 @@ export function compress(L, R, sr, cfg, gainOut) {
 }
 
 /**
- * 滑动窗口最小值（单调队列，O(n)）。
- * 用于前视限幅：在峰值到达前就准备好增益，避免瞬态被削出咔哒。
+ * 反向斜坡前视 + 正向平滑释放：
+ * 先从后往前按最大斜率 1/la 构造前视包络，保证在峰值点严格 <= gain[i]，
+ * 同时消除矩形 slidingMin 在进入前视窗第一采样点的 1 样本阶跃跌落毛刺。
  */
-function slidingMin(arr, win) {
-  const n = arr.length;
-  const out = new Float32Array(n);
-  const dq = new Int32Array(n);
-  let head = 0, tail = 0;
+function applyLimiterEnvelope(L, R, gain, la, rel) {
+  const n = gain.length;
+  const slew = 1 / Math.max(1, la);
+  let gBack = 1;
   for (let i = n - 1; i >= 0; i--) {
-    while (tail > head && arr[dq[tail - 1]] >= arr[i]) tail--;
-    dq[tail++] = i;
-    const lo = i + win - 1;
-    while (dq[head] > lo) head++;
-    out[i] = arr[dq[head]];
+    gBack = Math.min(gain[i], gBack + slew);
+    gain[i] = gBack;
   }
-  return out;
-}
-
-/**
- * 前视峰值限幅：阈值以下完全线性，只削超过 ceiling 的峰。
- *
- * 这一点很关键。原来用 tanh 对整段信号做波形整形，等于给全曲加了一层软压缩，
- * 弱奏被抬起来、强奏被压下去，crest 直接从 16dB 掉到 12dB —— 动态就没了。
- * 真限幅器只动峰值，不动其余部分，crest 才能保住。
- */
-function limitStereo(L, R, sr, ceiling, cfg = {}) {
-  const n = L.length;
-  const la = Math.max(1, Math.round((cfg.lookahead != null ? cfg.lookahead : 0.002) * sr));
-  const rel = Math.exp(-1 / (Math.max(0.01, cfg.release || 0.12) * sr));
-
-  // 1. 逐点所需增益
-  const gain = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const x = Math.max(Math.abs(L[i]), Math.abs(R[i]));
-    gain[i] = x > ceiling ? ceiling / x : 1;
-  }
-  // 2. 前视窗口最小值：保证峰值到来之前增益已经降到位
-  const look = slidingMin(gain, la);
-
-  // 3. 增益平滑（下降瞬时、回升缓慢）
-  // look[i] 已经包含 [i, i+la) 的前视最小值，所以增益直接作用在 i 上即可，
-  // 不能再额外延迟 la 个样本 —— 那样会让峰值点拿到"峰值之后"的增益，反而漏限。
   let g = 1;
   for (let i = 0; i < n; i++) {
-    const t = look[i];
+    const t = gain[i];
     g = t < g ? t : rel * g + (1 - rel) * t;
     L[i] *= g;
     R[i] *= g;
@@ -212,15 +118,23 @@ function limitStereo(L, R, sr, ceiling, cfg = {}) {
 }
 
 /**
- * 真峰限幅（v1.39）：在**过采样域**判峰、在原采样率上施加减益。
- *
- * 为什么必须单独做：`limitStereo` 只保证"采样点 ≤ ceiling"，但采样点之间
- * 可能更高（inter-sample peak）。实测 jrock 样本峰 −0.54dBFS 时真峰 +0.4dBTP，
- * 差 1dB；这个差不是理论细节——转 MP3/AAC 时编码器会自己削，交付标准是 ≤ −1 dBTP。
- *
- * 做法：用 4 点 Hermite 在每个采样间隔内取 3 个插值点（相当于 4× 过采样）求局部峰，
- * 得到逐点所需增益，再走"3ms 前视 + 40ms 释放"的包络，迭代最多 3 次直到峰达标。
- * 只压峰、不动其余部分，所以 LUFS/Crest 基本不变——比"整轨回撤 1.4dB"好得多。
+ * 前视峰值限幅：阈值以下完全线性，只削超过 ceiling 的峰。
+ */
+function limitStereo(L, R, sr, ceiling, cfg = {}) {
+  const n = L.length;
+  const la = Math.max(1, Math.round((cfg.lookahead != null ? cfg.lookahead : 0.002) * sr));
+  const rel = Math.exp(-1 / (Math.max(0.01, cfg.release || 0.12) * sr));
+
+  const gain = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(Math.abs(L[i]), Math.abs(R[i]));
+    gain[i] = x > ceiling ? ceiling / x : 1;
+  }
+  applyLimiterEnvelope(L, R, gain, la, rel);
+}
+
+/**
+ * 真峰限幅（v1.39）：在过采样域判峰、在原采样率上施加平滑前视减益。
  */
 function limitTruePeak(L, R, sr, ceilDb, cfg = {}) {
   const n = L.length;
@@ -247,14 +161,7 @@ function limitTruePeak(L, R, sr, ceilDb, cfg = {}) {
       if (m > c) gain[i] = c / m;
     }
     if (worst <= c * 1.002) break;
-    const look = slidingMin(gain, la);
-    let gg = 1;
-    for (let i = 0; i < n; i++) {
-      const t = look[i];
-      gg = t < gg ? t : rel * gg + (1 - rel) * t;
-      L[i] *= gg;
-      R[i] *= gg;
-    }
+    applyLimiterEnvelope(L, R, gain, la, rel);
   }
 }
 
@@ -326,28 +233,19 @@ export function master(buf, sr, cfg = {}) {
     }
   }
 
-  // 4. 前视限幅：先把整体抬到峰值刚好触到 ceiling，再削掉越界的峰
+  // 4. 前视限幅 + 真峰预限幅：先确保真峰达标，再由 LUFS 迭代把响度补回目标
   const ceiling = cfg.ceiling != null ? cfg.ceiling : 0.94;
+  const tpTarget = cfg.truePeakDb != null ? cfg.truePeakDb : -1.0;
   const headroomGain = Math.min(8, ceiling / Math.max(peak, 1e-6));
   if (headroomGain > 1.0001) {
     for (let i = 0; i < L.length; i++) { L[i] *= headroomGain; R[i] *= headroomGain; }
   }
   limitStereo(L, R, sr, ceiling, cfg.limiter || {});
+  if (cfg.targetLufs != null) limitTruePeak(L, R, sr, tpTarget, cfg.limiter || {});
 
   // 5. 响度目标：按**积分 LUFS**（EBU R128）归一到 targetLufs。
-  //
-  // 为什么不再用 RMS：整段 RMS 会被长弱奏拉低，门限（−70 LUFS + 相对 −10 LU）
-  // 才是平台和母带师实际使用的口径。改口径后，同一首曲子的读数变化：
-  //   jrock −13.8(RMS) / −11.1(LUFS)、orchestra −17.x(RMS) / −10.5(LUFS)。
-  // 后者差 7dB 正是因为它的弱奏段落被 RMS 平均进去了。
-  //
-  // 只允许最多推 +6dB / 拉 −12dB：推太多等于用限幅器当压缩器，Crest 会塌。
   let loudGainDb = 0;
   if (cfg.targetLufs != null) {
-    // 迭代：推响度 → 真峰限幅，直到命中目标（最多 3 轮、每轮 ≤1.5dB）。
-    // 为什么不能"算一次增益就完事"：真峰限幅会吃掉 0.5–1.5dB 响度，
-    // 补偿回来只能再推一次——商业母带就是这么在 TP 上限里挤响度的，
-    // 代价是 Crest 略降（每推 1dB 约掉 0.3dB）。
     for (let pass = 0; pass < 8; pass++) {
       const cur = integratedLufs(L, R, sr).lufs;
       if (!isFinite(cur) || cur <= -60) break;
@@ -358,13 +256,11 @@ export function master(buf, sr, cfg = {}) {
       const g = Math.pow(10, d / 20);
       for (let i = 0; i < L.length; i++) { L[i] *= g; R[i] *= g; }
       limitStereo(L, R, sr, ceiling, cfg.limiter || {});
-      limitTruePeak(L, R, sr, cfg.truePeakDb != null ? cfg.truePeakDb : -1.0, cfg.limiter || {});
+      limitTruePeak(L, R, sr, tpTarget, cfg.limiter || {});
     }
   }
 
   // 6. 真峰限幅（v1.39）：先在过采样域局部压峰，剩下的极端情况再做整体回撤。
-  //    交付标准 ≤ −1 dBTP，否则转 MP3/AAC 时编码器自己会削。
-  const tpTarget = cfg.truePeakDb != null ? cfg.truePeakDb : -1.0;
   limitTruePeak(L, R, sr, tpTarget, cfg.limiter || {});
   let tp = truePeakDb(L, R, sr);
   if (tp > tpTarget + 0.15) {           // 兜底：Hermite 估得偏低时用整体增益补

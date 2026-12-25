@@ -20,7 +20,7 @@
  *
  * 和声：主歌卡农进行、副歌 4536251、过渡 1645（与流行曲共用同一套万能和弦）。
  */
-import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, colorChord, pianyinOf, rng, clamp } from './theory.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, chordBass, colorChord, pianyinOf, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const TEMPO = 88;
@@ -71,9 +71,14 @@ const SECTIONS = [
 
 export function composeTrap(opt = {}) {
   const tempo = opt.tempo || TEMPO;
+  const meter = opt.meter || '4/4';
+  const spec = meterSpec(meter);
+  const barBeats = spec.barBeats;
+  const groove = grooveFromMeter(meter);
   const seed = opt.seed || 3;
   const r = rng(seed);
-  const beat = 60 / tempo, bar = beat * 4;
+  const beat = (spec.beats * (60 / tempo)) / barBeats;
+  const bar = beat * barBeats;
   const notes = [];
   const add = (inst, midi, start, dur, vel, pan, extra) => {
     if (!Number.isFinite(midi) || midi < 0 || midi > 127) return;
@@ -119,7 +124,7 @@ export function composeTrap(opt = {}) {
         motif: isHook ? MOTIFS.lift : MOTIFS.lyric,
         scale: MELODY, keyMidi: KEY,
         register: isHook ? 24 : 12,
-        bars: slice.length, beat,
+        bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
         startTime: slice[0].t0,
         chords: slice.map(g => ({ root: g.chord.root, q: g.chord.q })),
         velBase: isHook ? 0.58 : 0.46,
@@ -144,7 +149,8 @@ export function composeTrap(opt = {}) {
     // 和声层：古筝只在主歌/过渡做分解织体；副歌古筝去弹旋律，和声交给管风琴
     if (verse || role === 'intro' || role === 'outro' || role === 'break') {
       const pos = [0, 1, 2, 1, 0, 2, 1, 2];
-      const n = (role === 'break' || role === 'intro' || role === 'outro') ? 4 : 8;
+      const maxSteps = Math.max(1, Math.round(barBeats * 2));
+      const n = Math.min(maxSteps, (role === 'break' || role === 'intro' || role === 'outro') ? 4 : 8);
       const v = role === 'intro' || role === 'outro' ? 0.26 : 0.32;
       for (let k = 0; k < n; k++) add('guzheng', chord[pos[k] % chord.length], t0 + k * beat * 0.5, beat * 0.8, v, -1.0);
     }
@@ -156,58 +162,59 @@ export function composeTrap(opt = {}) {
 
     // 节奏音：唢呐 stab
     if (verse) {
-      for (const bt of [1.5, 3.5]) add('suona', chord[1], t0 + bt * beat, beat * 0.4, 0.24, 1.0, { art: 'short' });
+      for (const bt of [1.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[1], t0 + bt * beat, beat * 0.4, 0.24, 1.0, { art: 'short' });
     }
     if (hook) {
-      for (const bt of [0, 1.5, 2.5, 3.5]) add('suona', chord[0] + 12, t0 + bt * beat, beat * 0.35, 0.34, 1.0, { art: 'short' });
+      for (const bt of [0, 1.5, 2.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[0] + 12, t0 + bt * beat, beat * 0.35, 0.34, 1.0, { art: 'short' });
     }
 
     // 低频层：主歌电贝斯、副歌 808 —— 二选一，绝不同时
     if (verse || role === 'pre') {
       add('ebass', bass, t0, bar * 0.9, 0.68, 0, { art: 'long' });
-      if (b % 2 === 1) add('ebass', bass + 7, t0 + 3.5 * beat, beat * 0.4, 0.46, 0, { art: 'short' });
+      if (b % 2 === 1 && barBeats >= 1.5) add('ebass', bass + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.46, 0, { art: 'short' });
     }
     if (hook || role === 'bridge') {
       add('eight08', bass, t0, bar * 0.85, 0.5, 0, { art: 'long' });
     }
 
     // 节奏层：鼓
+    const kicks = meter === '4/4' ? [0, 2] : groove.kick;
+    const snares = meter === '4/4' ? [1, 3] : groove.snare;
     if (verse) {
-      add('trapkit', 36, t0, 0.12, 0.54, 0, { piece: 'kick' });
-      add('trapkit', 36, t0 + 2 * beat, 0.12, 0.48, 0, { piece: 'kick' });
-      for (let k = 0; k < 4; k++) add('trapkit', 42, t0 + (k + 0.5) * beat, 0.05, 0.22, 0.24, { piece: 'hat' });
+      for (const bt of kicks) if (bt < barBeats - 1e-9) add('trapkit', 36, t0 + bt * beat, 0.12, bt === 0 ? 0.54 : 0.48, 0, { piece: 'kick' });
+      for (let k = 0; k + 0.5 < barBeats - 1e-9; k++) add('trapkit', 42, t0 + (k + 0.5) * beat, 0.05, 0.22, 0.24, { piece: 'hat' });
     }
     if (role === 'pre' || hook) {
-      add('trapkit', 36, t0, 0.12, 0.8, 0, { piece: 'kick' });
-      add('trapkit', 36, t0 + 2 * beat, 0.12, 0.76, 0, { piece: 'kick' });
-      add('trapkit', 38, t0 + beat, 0.1, 0.66, 0.04, { piece: 'snare' });
-      add('trapkit', 38, t0 + 3 * beat, 0.1, 0.68, 0.04, { piece: 'snare' });
-      for (let k = 0; k < 8; k++) add('trapkit', 42, t0 + k * beat * 0.5, 0.05, k % 2 ? 0.24 : 0.34, 0.24, { piece: 'hat' });
-      if (b % 2 === 1) add('trapkit', 46, t0 + 3.5 * beat, 0.12, 0.28, 0.28, { piece: 'openhat' });
+      for (const bt of kicks) if (bt < barBeats - 1e-9) add('trapkit', 36, t0 + bt * beat, 0.12, bt === 0 ? 0.8 : 0.76, 0, { piece: 'kick' });
+      for (const bt of snares) if (bt < barBeats - 1e-9) add('trapkit', 38, t0 + bt * beat, 0.1, bt >= barBeats / 2 ? 0.68 : 0.66, 0.04, { piece: 'snare' });
+      for (let k = 0; k * 0.5 < barBeats - 1e-9; k++) add('trapkit', 42, t0 + k * beat * 0.5, 0.05, k % 2 ? 0.24 : 0.34, 0.24, { piece: 'hat' });
+      if (b % 2 === 1 && barBeats >= 1.5) add('trapkit', 46, t0 + (barBeats - 0.5) * beat, 0.12, 0.28, 0.28, { piece: 'openhat' });
       if (hook && b === 0) add('trapkit', 49, t0, 0.45, 0.4, -0.34, { piece: 'crash' });
     }
     if (role === 'bridge') {
       add('trapkit', 36, t0, 0.2, 0.56, 0, { piece: 'kick' });
-      add('trapkit', 38, t0 + 2 * beat, 0.2, 0.5, 0.04, { piece: 'snare' });
+      if (barBeats >= 2.5) add('trapkit', 38, t0 + (barBeats / 2) * beat, 0.2, 0.5, 0.04, { piece: 'snare' });
       if (b === 0) add('impact', 48, t0, bar * 0.9, 0.38, 0.2, { art: 'hit' });
     }
     if (role === 'break' && b >= 2) {
-      for (let k = 0; k < 4; k++) add('trapkit', 47, t0 + k * beat, 0.08, 0.26 + k * 0.06, 0.26, { piece: 'tomHigh' });
+      const nTom = Math.min(4, Math.max(1, Math.floor(barBeats)));
+      for (let k = 0; k < nTom; k++) add('trapkit', 47, t0 + k * beat, 0.08, 0.26 + k * 0.06, 0.26, { piece: 'tomHigh' });
     }
 
     // 色彩层：极稀疏。二胡只在最后一遍副歌，钟琴只点小节末
-    if (role === 'hook3' && b % 4 === 2) add('erhu', chord[2] + 24, t0 + 2 * beat, beat * 1.5, 0.18, 0.95, { art: 'long' });
-    if (hook && b % 2 === 1) add('glock', chord[2] + 36, t0 + 3 * beat, beat * 0.7, 0.1, 1.0);
+    if (role === 'hook3' && b % 4 === 2) add('erhu', chord[2] + 24, t0 + (barBeats / 2) * beat, beat * 1.5, 0.18, 0.95, { art: 'long' });
+    if (hook && b % 2 === 1 && barBeats >= 1.5) add('glock', chord[2] + 36, t0 + (barBeats - 1) * beat, beat * 0.7, 0.1, 1.0);
 
     // 竖琴/电钢：只在 break 与 outro 换色彩
     if (role === 'break' || role === 'outro') {
-      for (let k = 0; k < 4; k++) add('harp', chord[[1, 2, 1, 0][k]] + 12, t0 + k * beat, beat * 0.8, 0.16, 1.0);
+      const nHarp = Math.min(4, Math.max(1, Math.floor(barBeats)));
+      for (let k = 0; k < nHarp; k++) add('harp', chord[[1, 2, 1, 0][k]] + 12, t0 + k * beat, beat * 0.8, 0.16, 1.0);
     }
     if (role === 'break' && b % 2 === 1) add('cp80', chord[2] + 24, t0, beat * 1.1, 0.16, 0.65, { art: 'hit' });
 
     // 过门
-    if (b === sec.bars - 1 && (role === 'pre' || hook)) {
-      for (let k = 0; k < 3; k++) add('trapkit', 47, t0 + (3 + k * 0.33) * beat, 0.08, 0.36 + k * 0.08, 0.26, { piece: 'tomHigh' });
+    if (b === sec.bars - 1 && (role === 'pre' || hook) && barBeats >= 1.5) {
+      for (let k = 0; k < 3; k++) add('trapkit', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.36 + k * 0.08, 0.26, { piece: 'tomHigh' });
     }
   }
 
@@ -220,6 +227,7 @@ export function composeTrap(opt = {}) {
 
   return {
     name: 'trap', mix: 'wide', tempo, keyMidi: KEY, scale: 'pentatonicYu',
+    meter, barBeats, barSec: bar,
     harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.chord.deg, q: g.chord.q })),
     bars: cursor, duration: cursor * bar + 3,
     sections: SECTIONS.map((s, i) => ({ name: s.name, bars: s.bars, startBar: SECTIONS.slice(0, i).reduce((a, x) => a + x.bars, 0) })),

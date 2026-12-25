@@ -11,7 +11,7 @@
  *  - 力度沿全曲做 0.40→0.80 的渐强，句内再叠一层 hairpin；
  *  - A 段抽掉低音加倍与内声部叠层，让弱奏真的弱，C 段才显得强。
  */
-import { SCALES, PROGRESSIONS, degreeToMidi, chordNotes, colorChord, rng, clamp } from './theory.mjs';
+import { SCALES, PROGRESSIONS, degreeToMidi, chordNotes, colorChord, meterSpec, rng, clamp } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
@@ -25,12 +25,15 @@ export function composeOrchestra(opt = {}) {
   const scaleName = opt.scale || 'minor';
   const scale = SCALES[scaleName];
   const tempo = opt.tempo || 72;
+  const meter = opt.meter || '4/4';
+  const spec = meterSpec(meter);
+  const barBeats = spec.barBeats;
   const seed = opt.seed || 11;
   const prog = PROGRESSIONS[opt.progression || 'epic'];
   const r = rng(seed);
 
-  const beat = 60 / tempo;
-  const bar = beat * 4;
+  const beat = (spec.beats * (60 / tempo)) / barBeats;
+  const bar = beat * barBeats;
   const notes = [];
   const add = (inst, midi, start, dur, vel, extra) => {
     if (midi < 0 || midi > 127) return;
@@ -106,7 +109,7 @@ export function composeOrchestra(opt = {}) {
     const line = realizePhrase({
       motif: MOTIFS.answer,
       scale, keyMidi, register: 24,
-      bars: slice.length, beat,
+      bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
       startTime: slice[0].t0,
       chords: slice.map(g => ({ root: g.root, q: g.q })),
       velBase: 0.52, breath: 0.75, r,
@@ -125,15 +128,15 @@ export function composeOrchestra(opt = {}) {
 
     // 低音
     add('vc', root, t0, bar * 0.96, thin ? 0.44 : 0.6, { art: 'long' });
-    if (b % 2 === 1) add('vc', root + 7, t0 + 2 * beat, bar * 0.4, thin ? 0.36 : 0.5, { art: 'long' });
+    if (b % 2 === 1 && barBeats >= 3) add('vc', root + 7, t0 + (barBeats / 2) * beat, bar * 0.4, thin ? 0.36 : 0.5, { art: 'long' });
     if (!thin) add('cb', root - 12, t0, bar * 0.96, 0.5, { art: 'long' });
 
     // 内声部：A 段只留 vla，B/C 再加 vln2
     add('vla', chord[1], t0, bar * 0.44, thin ? 0.34 : 0.42, { art: 'long' });
-    add('vla', chord[2], t0 + 2 * beat, bar * 0.44, thin ? 0.3 : 0.38, { art: 'long' });
+    if (barBeats >= 3) add('vla', chord[2], t0 + (barBeats / 2) * beat, bar * 0.44, thin ? 0.3 : 0.38, { art: 'long' });
     if (!thin) {
       add('vln2', chord[2] + 12, t0, bar * 0.7, 0.4, { art: 'long' });
-      if (b % 2 === 0) add('vln2', chord[0] + 24, t0 + 2.5 * beat, bar * 0.3, 0.36, { art: 'long' });
+      if (b % 2 === 0 && 2.5 < barBeats - 1e-9) add('vln2', chord[0] + 24, t0 + 2.5 * beat, bar * 0.3, 0.36, { art: 'long' });
     }
 
     // 木管：长笛与 vln1 齐奏（音色加亮），ob 应答，cl/bsn 补和声
@@ -143,19 +146,19 @@ export function composeOrchestra(opt = {}) {
         const fm = n.midi + 12 <= 96 ? n.midi + 12 : n.midi;
         add('fl', fm, n.start, n.dur, 0.4, { art: 'long' });
       }
-      if (b % 2 === 1) add('ob', chord[1] + 12, t0 + 3 * beat, beat * 0.8, 0.36, { art: 'long' });
-      for (const bt of [1.5, 3.5]) add('cl', chord[2] - 12, t0 + bt * beat, beat * 0.38, 0.28, { art: 'short' });
+      if (b % 2 === 1 && barBeats >= 1.5) add('ob', chord[1] + 12, t0 + (barBeats - 1) * beat, beat * 0.8, 0.36, { art: 'long' });
+      for (const bt of [1.5, 3.5]) if (bt < barBeats - 1e-9) add('cl', chord[2] - 12, t0 + bt * beat, beat * 0.38, 0.28, { art: 'short' });
       if (b % 2 === 0) add('bsn', root + 12, t0, bar * 0.92, 0.36, { art: 'long' });
-      if (isLast) for (let k = 0; k < 3; k++) add('cl', chord[0], t0 + (2 + k * 0.5) * beat, beat * 0.35, 0.38, { art: 'short' });
+      if (isLast) for (let k = 0; k < 3; k++) if (2 + k * 0.5 < barBeats - 1e-9) add('cl', chord[0], t0 + (2 + k * 0.5) * beat, beat * 0.35, 0.38, { art: 'short' });
       if (b % 2 === 0) add('bcl', root, t0, bar * 0.95, 0.3, { art: 'long' });
-      add('afl', chord[0] + 24, t0 + 2 * beat, beat * 1.6, 0.26, { art: 'long' });
-      if (b % 2 === 1) add('xyl', chord[2] + 24, t0 + 2.5 * beat, beat * 0.8, 0.18, { art: 'long' });
+      if (barBeats >= 3) add('afl', chord[0] + 24, t0 + (barBeats / 2) * beat, beat * 1.6, 0.26, { art: 'long' });
+      if (b % 2 === 1 && 2.5 < barBeats - 1e-9) add('xyl', chord[2] + 24, t0 + 2.5 * beat, beat * 0.8, 0.18, { art: 'long' });
     }
 
     // 铜管：hn 中声部，tpt 加倍旋律，tbn/tuba 低音
     if (sec.brass) {
-      add('hn', chord[1], t0 + beat, beat * 0.9, 0.46, { art: 'long' });
-      add('hn', chord[2], t0 + 3 * beat, beat * 0.9, 0.42, { art: 'long' });
+      if (1 < barBeats - 1e-9) add('hn', chord[1], t0 + beat, beat * 0.9, 0.46, { art: 'long' });
+      if (3 < barBeats - 1e-9) add('hn', chord[2], t0 + 3 * beat, beat * 0.9, 0.42, { art: 'long' });
       const mel = notes.filter(n => n.inst === 'vln1' && n.start >= t0 - 1e-6 && n.start < t0 + bar - 1e-6);
       for (const n of mel) add('tpt', n.midi - 12, n.start, n.dur, 0.4, { art: 'long' });
       if (mel.length) {
@@ -165,7 +168,8 @@ export function composeOrchestra(opt = {}) {
       add('tbn', root + 12, t0, bar * 0.95, 0.44, { art: 'long' });
       add('tuba', root - 12, t0, bar * 0.95, 0.46, { art: 'long' });
       add('vibes', chord[2] + 24, t0, beat * 1.2, 0.16, { art: 'hit' });
-      for (let k = 0; k < 4; k++) add('marimba', chord[k % chord.length] + 12, t0 + k * beat * 0.5, beat * 0.4, 0.22, { art: 'long' });
+      const nMar = Math.min(4, Math.max(1, Math.round(barBeats)));
+      for (let k = 0; k < nMar; k++) add('marimba', chord[k % chord.length] + 12, t0 + k * beat * 0.5, beat * 0.4, 0.22, { art: 'long' });
       if (b === 0) {
         add('gong', 48, t0, 1.5, 0.45, { art: 'hit' });
         add('tubbell', chord[0] + 12, t0, bar * 0.9, 0.16, { art: 'long' });
@@ -179,11 +183,11 @@ export function composeOrchestra(opt = {}) {
       while (t > 57) t -= 12;
       while (t < 38) t += 12;
       add('timp', t, t0, beat * 0.9, sec.brass ? 0.75 : 0.5, { art: 'hit' });
-      if (isLast && sec.brass) for (let k = 1; k < 6; k++) add('timp', t, t0 + k * beat * 0.25, 0.1, 0.48 + k * 0.05, { art: 'hit' });
+      if (isLast && sec.brass) for (let k = 1; k < 6; k++) if (k * 0.25 < barBeats - 1e-9) add('timp', t, t0 + k * beat * 0.25, 0.1, 0.48 + k * 0.05, { art: 'hit' });
     }
     if (b === 0) add('cym', 60, t0, 1.2, sec.brass ? 0.58 : 0.34, { art: 'hit' });
-    if (isLast && sec.brass) add('cym', 60, t0 + 2 * beat, 1.5, 0.55, { art: 'hit' });
-    if (sec.woodwind && b % 2 === 1) add('tri', 60, t0 + 3.5 * beat, 0.4, 0.28, { art: 'hit' });
+    if (isLast && sec.brass && barBeats >= 3) add('cym', 60, t0 + (barBeats / 2) * beat, 1.5, 0.55, { art: 'hit' });
+    if (sec.woodwind && b % 2 === 1 && barBeats >= 1.5) add('tri', 60, t0 + (barBeats - 0.5) * beat, 0.4, 0.28, { art: 'hit' });
   }
 
   // ── 全曲力度弧线：段落内线性渐强 + 句内 hairpin ──
@@ -206,6 +210,7 @@ export function composeOrchestra(opt = {}) {
     name: 'orchestra',
     mix: 'orch',
     tempo, keyMidi, scale: scaleName,
+    meter, barBeats, barSec: bar,
     harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.deg, q: g.q })),
     bars: totalBars,
     duration: totalBars * bar + 3.5,

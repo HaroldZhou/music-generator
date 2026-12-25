@@ -100,7 +100,7 @@ export function realizePhrase(o) {
   const {
     motif, scale, keyMidi, register = 12, bars = 4, beat, startTime,
     chords, velBase = 0.55, breath = 0.5, r, phraseIndex = 0, isChorus = false, snap = 4,
-    barBeats = 4, hiOffset = 17,
+    barBeats = 4, hiOffset = 17, beatGroup = null, compound = false,
   } = o;
   // 小节拍数由调用方给（v1.23）。3/4 时 4 小节 = 12 拍，不是 16 拍——
   // 写死 4 会让旋律在 3/4 里"跨小节线"，强拍吸附也吸错位置。
@@ -156,27 +156,25 @@ export function realizePhrase(o) {
       while (midi > hi) { deg -= N; midi = degreeToMidi(keyMidi + register, scale, deg); }
       while (midi < lo) { deg += N; midi = degreeToMidi(keyMidi + register, scale, deg); }
 
-      // 强拍落和弦音（不超过四度就拉过去，太远就保留旋律音）
+      // 强拍落和弦音（复合拍按大拍 beatGroup 对齐，避免 6/8 被当成 3/4 吸附在弱八分上）
       const inBar = t % barBeats;
-      const onBeat = Math.abs(inBar - Math.round(inBar)) < 1e-6;
+      const beatUnit = (compound && beatGroup) ? beatGroup : 1;
+      const onBeat = Math.abs((inBar % beatUnit)) < 1e-6 || Math.abs((inBar % beatUnit) - beatUnit) < 1e-6;
       if (onBeat && dur >= 0.75) {
         const barIdx = Math.floor(t / barBeats) % chords.length;
         const c = chords[barIdx];
         if (c) {
           const tones = pickTones(c.root, c.q, chordOct);
           const near = tones.reduce((a, x) => (Math.abs(x - midi) < Math.abs(a - midi) ? x : a), midi);
-          // snap：强拍把旋律音拉向和弦音的最大距离（半音）。默认 4（大三度）。
-          // 4 对"逐小节循环的短动机"没问题（拉一下反而更像在和声里），
-          // 但对 2 小节动机 + 移调发展会**吃掉整个移调**：实测 up2 的整段
-          // 被吸附拉低了 4 个半音，于是"陈述结尾"和"发展开头"差了 12 个半音。
           if (Math.abs(near - midi) <= snap) midi = near;
         }
       }
 
-      // 句法力度：弧线峰值在 2/3 处，正拍略重
+      // 句法力度：弧线峰值在 2/3 处，大拍正拍略重
       const pos = t / totalBeats;
       const arch = 0.9 + 0.26 * Math.sin(Math.PI * Math.min(1, pos * 1.02));
-      const accent = Math.abs(inBar % 2) < 1e-6 ? 1.05 : 0.98;
+      const accGrid = (compound && beatGroup) ? beatGroup : 2;
+      const accent = Math.abs((inBar % accGrid)) < 1e-6 ? 1.05 : 0.98;
       const vel = clamp(velBase * arch * accent * (0.96 + 0.08 * r()), 0.06, 0.95);
 
       out.push({ midi, start: startTime + t * beat, dur: dur * beat * 0.94, vel });
@@ -196,4 +194,27 @@ export function realizePhrase(o) {
     last.vel = clamp(last.vel * 0.9, 0.05, 1);
   }
   return out;
+}
+
+/**
+ * 跳进反向填平（masterclass §1.2）：大跳（≥ 6 半音）后紧接的音若未反向级进，
+ * 就近吸附到音阶内反向 1–2 半音处，避免听感上的"断句"。
+ */
+export function fillLeaps(notes, scale, keyMidi) {
+  const pcs = new Set(scale.map((d) => ((keyMidi + d) % 12 + 12) % 12));
+  const snapTo = (target, dir) => {
+    for (let k = 1; k <= 2; k++) {
+      const m = target + dir * k;
+      if (pcs.has(((m % 12) + 12) % 12)) return m;
+    }
+    return target + dir;
+  };
+  for (let i = 1; i < notes.length - 1; i++) {
+    const leap = notes[i].midi - notes[i - 1].midi;
+    if (Math.abs(leap) < 6) continue;
+    const nx = notes[i + 1].midi - notes[i].midi;
+    if (Math.sign(nx) === -Math.sign(leap) && Math.abs(nx) <= 2) continue;
+    notes[i + 1].midi = snapTo(notes[i].midi, -Math.sign(leap));
+  }
+  return notes;
 }

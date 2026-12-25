@@ -425,12 +425,12 @@ v1.18 刚重写过，规则写得很细，这里只列验收口径（细节见 `
 | 和声 | 段落终止式 | ✅ v1.22（jrock + orchestra） | `jrock.mjs` / `orchestra.mjs` |
 | 和声 | 和声节奏变化 | ⚠ v1.21（仅副歌 turnaround） | `jrock.mjs` 的 `segs` |
 | 和声 | 转位 | ⚠ v1.21（仅副歌 IV） | `chordNotes(root,q,0,inv)` |
-| 和声 | 次级属 / 借用和弦 | ❌ | — |
+| 和声 | 次级属 / 借用和弦 | ✅ v1.41 | `theory.secondaryDominant` / `borrowedChord` + `jrock`/`pop`/`from-genre` |
 | 和声 | 转调 | ⚠ 1 种 | `SECTIONS[].mod` |
 | 节奏 | 拍号规格（九种） | ✅ v1.20 | `theory.METERS` / `meterSpec` |
 | 节奏 | 拍号接入生成链 | ✅ v1.23（jrock） | `theory.grooveFromMeter` + `barBeats` |
-| 节奏 | 拍号接入 pop/trap/orchestra | ❌ | 三首的鼓组表仍是 4/4 手写 |
-| 节奏 | 复合拍（6/8、12/8）按大拍组织 | ✅ v1.24（jrock，鼓/吉他/踩镲） | `meterSpec().compound` |
+| 节奏 | 拍号接入 pop/trap/orchestra | ✅ v1.41 | `meterSpec` + `grooveFromMeter` 已接入三首（`--meter 3/4` 实测通过） |
+| 节奏 | 复合拍（6/8、12/8）按大拍组织 | ✅ v1.41（鼓/吉他/踩镲 + 复合拍乐句） | `meterSpec().compound` + `melody.mjs` |
 | 节奏 | 过门库（段落交界） | ✅ v1.24 | `src/composer/fills.mjs` |
 | 旋律 | 节奏词汇（16 分 / 附点 / 切分） | ✅ v1.27 | 动机表 + `hiOffset` 音域窗口 |
 | 旋律 | intro/outro 动机陈述 | ⚠ v1.27（各 2 小节） | `jrock.mjs` intro/outro 一节 |
@@ -445,16 +445,14 @@ v1.18 刚重写过，规则写得很细，这里只列验收口径（细节见 `
 | 节奏 | fill 库 | ⚠ 2 处 | `jrock.mjs` 段落末尾过门 |
 | 节奏 | ghost note | ⚠ 军鼓 + 踩镲 | 副歌反 16 分闭镲 / 主歌军鼓 ghost |
 | 低音 | 八分旋律线 + 接近音 | ✅ | `jrock.mjs` 低音层 |
-| 低音 | 跟底鼓起音 / 长音 / walking | ❌ | — |
+| 低音 | 跟底鼓起音 / 长音 / walking | ✅ v1.41（已分长音/bossa/稀疏/推进/walking） | `jrock.mjs` / `from-genre.mjs` |
 | 旋律 | 2 小节动机 + A/B + 六组变形 | ✅ v1.18 | `jrock.JR_MOTIFS` / `JR_PLANS` |
 | 织体 | 四层频率分工 | ✅ | `instruments.mjs` |
 | 形式 | 8 段式 + 能量曲线 | ✅ | `jrock.SECTIONS` / `DYNAMICS` |
 
-**统计（v1.38 复核）：30 条规则里 19 条完整实现、8 条部分、3 条未实现。**
+**统计（v1.41 复核）：30 条规则里 23 条完整实现、7 条部分、0 条未实现。**
 
-注：拍号拆成了两行——"规格表 + 派生律动"已落地（✅），"接入 pop/trap/orchestra 的生成链"
-仍是 ❌（三首的鼓组表是 4/4 手写；《潮汐》《烬灯》各自实现了 6/8，但那是编曲器内部代码，
-不是通用的拍号链路）。拆开标是刻意的：只标一个 ✅ 会让人以为"拍号已经通用"。
+注：拍号拆成了两行——"规格表 + 派生律动"（`jrock`）与"接入 pop/trap/orchestra 的生成链"均已落地（✅）。
 
 ### 8.1 四首曲子的和声现状（`analyze_harmony` + `out/*.score.json` 实测，v1.38）
 
@@ -481,11 +479,10 @@ v1.18 刚重写过，规则写得很细，这里只列验收口径（细节见 `
 
 | 优先级 | 事项 | 对应 ID | 验收口径 |
 |---|---|---|---|
-| 1 | 次级属 / 借用和弦 | M03 | `analyze_harmony` 出现 V/x 或同主音借用 |
-| 2 | 拍号接入 pop/trap/orchestra 的生成链 | M06/M07 推广 | 这三首能用 `--meter 3/4` 且落点不越界 |
-| 3 | 复合拍的**乐句**按大拍组织 | M08 遗留 | 6/8 的旋律不再"像 3/4" |
-| 4 | 规格驱动生成器的音色身份 | v1.34 遗留 | `from-genre` 保留具体乐器 id；`check_genre` 最小距离 ≥0.15 |
-| 5 | walking bass / 长音铺底 | M12 扩展 | 贝斯不再只有八分连奏一种形态 |
+| 1 | jrock 副歌密度与旋律大跳填平收口 | M13/M15 复核 | `analyze_density` 副歌 > 预副歌，大跳填平率 ≥ 60% |
+| 2 | 音源升级（VSCO 2 CE 弦乐 sus/stac、XSXB 民乐多层） | `sample-upgrade.md` | 补齐 2–4kHz 泛音密度与连奏真实度 |
+
+（注：M03 次级属/借用和弦、M06/M07 拍号推广、M08 复合拍乐句、M12 walking bass、`from-genre` 曲风分化与 `--loud` 商业响度预设均已于 v1.41 落地。）
 
 ---
 

@@ -26,9 +26,10 @@ import { composeJrock } from './composer/jrock.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'out');
 
-// 全局渲染选项（main() 里从命令行解析）：--key 移调、--bits 16|24 位深
+// 全局渲染选项（main() 里从命令行解析）：--key 移调、--bits 16|24 位深、--loud 商业响度预设
 let KEY_TARGET = null;
 let OUT_BITS = 16;
+let LOUD_MODE = false;
 
 function arg(name, def) {
   const i = process.argv.indexOf('--' + name);
@@ -65,6 +66,19 @@ function transposeScore(score, targetKey) {
 function renderOne(score, lib, tag) {
   if (KEY_TARGET != null) score = transposeScore(score, KEY_TARGET);
   if (KEY_TARGET != null) tag += `_key${KEY_TARGET}`;
+  if (LOUD_MODE) {
+    tag += '_loud';
+    score = {
+      ...score,
+      masterOverrides: {
+        ...(score.masterOverrides || {}),
+        targetLufs: -10.0,
+        truePeakDb: -1.0,
+        drive: 0.12,
+        compress: { threshold: -10, ratio: 3.0, kneeDb: 6, attack: 0.005, release: 0.09 },
+      },
+    };
+  }
   process.stdout.write(`  ${tag}: ${score.notes.length} notes, ${score.duration.toFixed(1)}s ... `);
   const t = Date.now();
   const audio = renderScore(score, { library: lib });
@@ -121,23 +135,31 @@ function main() {
   console.log(`seed: ${seed}（用 --seed N 可复现）`);
   KEY_TARGET = parseKey(arg('key', null));
   OUT_BITS = parseInt(arg('bits', '16'), 10) === 24 ? 24 : 16;
+  LOUD_MODE = process.argv.includes('--loud');
   if (KEY_TARGET != null) console.log(`移调: --key -> MIDI ${KEY_TARGET}（文件名带 _key 后缀）`);
   if (OUT_BITS === 24) console.log('输出: 24bit PCM（文件名带 .hq 后缀）');
+  if (LOUD_MODE) console.log('母带: --loud 商业响度预设（目标 -10.0 LUFS / ≤ -1 dBTP，文件名带 _loud 后缀）');
 
   const only = which && which !== 'all' ? which : null;
   const want = (name) => !only || only === name;
 
   if (want('pop')) {
     console.log('\n[流行]');
-    renderOne(composePop({ seed, tempo: 96 }), lib, 'pop');
+    const meter = arg('meter', '4/4');
+    const tag = meter === '4/4' ? 'pop' : `pop_${meter.replace('/', '-')}`;
+    renderOne(composePop({ seed, tempo: 96, meter }), lib, tag);
   }
   if (want('orch')) {
     console.log('\n[交响]');
-    renderOne(composeOrchestra({ seed, tempo: 72 }), lib, 'orchestra');
+    const meter = arg('meter', '4/4');
+    const tag = meter === '4/4' ? 'orchestra' : `orchestra_${meter.replace('/', '-')}`;
+    renderOne(composeOrchestra({ seed, tempo: 72, meter }), lib, tag);
   }
   if (want('trap')) {
     console.log('\n[国风 Trap]');
-    renderOne(composeTrap({ seed, tempo: 88 }), lib, 'trap');
+    const meter = arg('meter', '4/4');
+    const tag = meter === '4/4' ? 'trap' : `trap_${meter.replace('/', '-')}`;
+    renderOne(composeTrap({ seed, tempo: 88, meter }), lib, tag);
   }
   // 规格驱动：node src/index.mjs genre jRock --seed 3
   const genreArg = arg('genre', null);

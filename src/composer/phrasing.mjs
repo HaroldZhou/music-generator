@@ -220,6 +220,14 @@ function phrasePlucked(list, fam, beat, seed) {
     k2 = j;
   }
 
+  // 延音踏板：带 pedalEnd 的键盘伴奏音延至换和弦前抬踏板（真实钢琴触键+踏板共鸣）
+  for (const n of list) {
+    if (fam === 'keys' && n.pedalEnd != null && n.pedalEnd > n.start + n.dur) {
+      n.dur = n.pedalEnd - n.start;
+      if (n.release == null) n.release = 0.35;
+    }
+  }
+
   // 时值与力度抖动：弹拨乐的人味在"不齐"上
   for (const n of list) {
     if (n.phrased) continue;
@@ -325,7 +333,7 @@ function phraseDrums(list, beat, seed, swingScale = 1) {
 export function applyPhrasing(score, opts = {}) {
   if (!score || !Array.isArray(score.notes)) return 0;
   const tempo = score.tempo || 96;
-  const beat = 60 / tempo;
+  const beat = (score.barSec && score.barBeats) ? (score.barSec / score.barBeats) : (60 / tempo);
   const seed = (opts.seed || 0) >>> 0;
   const only = opts.only ? new Set(opts.only) : null;
   // swing=0 时鼓完全走直（摇滚/日系轻摇滚要的就是"直"，swing 会让律动变懒）

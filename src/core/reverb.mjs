@@ -11,16 +11,43 @@ const ALLPASS = [556, 441, 341, 225];
 const STEREO_SPREAD = 23;
 
 class Comb {
-  constructor(size) {
-    this.buf = new Float32Array(size);
+  constructor(size, modRateHz = 0, modDepthSamp = 0, sr = 44100) {
+    // 额外留出调制偏移余量，避免读指针越界
+    const pad = Math.ceil(modDepthSamp) + 2;
+    this.buf = new Float32Array(size + pad);
+    this.base = size;
     this.idx = 0;
     this.store = 0;
+    this.modDepth = modDepthSamp;
+    // 正弦步进递推（零 Math.sin 调用）
+    const w = 2 * Math.PI * modRateHz / sr;
+    this.c = 2 * Math.cos(w);
+    this.s0 = 0;
+    this.s1 = Math.sin(w);
   }
   process(x, feedback, damp) {
-    const y = this.buf[this.idx];
+    const len = this.buf.length;
+    let y;
+    if (this.modDepth > 0) {
+      const sNext = this.c * this.s1 - this.s0;
+      this.s0 = this.s1;
+      this.s1 = sNext;
+      const off = this.base + this.modDepth * sNext;
+      const i0 = Math.floor(off);
+      const frac = off - i0;
+      let p0 = this.idx - i0;
+      if (p0 < 0) p0 += len;
+      let p1 = p0 - 1;
+      if (p1 < 0) p1 += len;
+      y = this.buf[p0] * (1 - frac) + this.buf[p1] * frac;
+    } else {
+      let p = this.idx - this.base;
+      if (p < 0) p += len;
+      y = this.buf[p];
+    }
     this.store = y * (1 - damp) + this.store * damp;
     this.buf[this.idx] = x + this.store * feedback;
-    if (++this.idx >= this.buf.length) this.idx = 0;
+    if (++this.idx >= len) this.idx = 0;
     return y;
   }
 }
@@ -95,7 +122,13 @@ export function processReverb(send, sr, cfg) {
   }
 
   for (let ch = 0; ch < 2; ch++) {
-    const combs = COMB.map(d => new Comb(Math.floor((d + ch * STEREO_SPREAD) * scale)));
+    // 奇数号梳状加极轻微调制（±3.5 样本 @ 0.65–1.05Hz），打散固定延迟线的金属共鸣
+    const combs = COMB.map((d, ci) => new Comb(
+      Math.floor((d + ch * STEREO_SPREAD) * scale),
+      ci % 2 === 1 ? (0.65 + ci * 0.08 + ch * 0.13) : 0,
+      ci % 2 === 1 ? 3.5 * scale : 0,
+      sr,
+    ));
     const aps = ALLPASS.map(d => new Allpass(Math.floor((d + ch * STEREO_SPREAD) * scale)));
     const src = input[ch];
     const dst = wet[ch];
@@ -105,6 +138,32 @@ export function processReverb(send, sr, cfg) {
       for (const c of combs) y += c.process(x, fb, damp);
       for (const a of aps) y = a.process(y);
       dst[i] = y;
+    }
+  }
+  // 立体声早期反射（7–38ms 素数抽头 + 交叉声像），给声部提供真实的前后纵深
+  // 注意 Freeverb 梳状输入乘了 0.015，ER 幅度按同一量级（~0.035）混合，避免在 drumRoom(wetGain=9) 里过响
+  const erMix = cfg.erMix != null ? cfg.erMix : 0.035;
+  if (erMix > 0) {
+    const erTaps = [
+      [0.0071, 0.36, 0.12], [0.0113, 0.10, 0.34], [0.0179, 0.28, -0.14],
+      [0.0237, -0.12, 0.26], [0.0311, 0.20, 0.08], [0.0383, 0.07, 0.18],
+    ].map(([sec, gL, gR]) => [Math.max(1, Math.round(sec * sr)), gL, gR]);
+    const inL = send[0], inR = send[1];
+    let erLpL = 0, erLpR = 0;
+    const erA = 1 - Math.exp(-2 * Math.PI * 5200 / sr);
+    for (let i = 0; i < wet[0].length; i++) {
+      let eL = 0, eR = 0;
+      for (let t = 0; t < erTaps.length; t++) {
+        const idx = i - erTaps[t][0];
+        if (idx >= 0) {
+          eL += inL[idx] * erTaps[t][1] + inR[idx] * erTaps[t][2] * 0.4;
+          eR += inR[idx] * erTaps[t][2] + inL[idx] * erTaps[t][1] * 0.4;
+        }
+      }
+      erLpL += erA * (eL - erLpL);
+      erLpR += erA * (eR - erLpR);
+      wet[0][i] += erLpL * erMix;
+      wet[1][i] += erLpR * erMix;
     }
   }
   // 湿声做一点去相关，让宽度更自然

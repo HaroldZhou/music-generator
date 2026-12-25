@@ -49,9 +49,9 @@ function fingerprint(path) {
     modeCover = null;
   }
 
-  // 和声节奏：每小节和弦数
+  // 和声节奏：每小节和弦数（展开 segs）
   const bars = s.bars || (s.sections || []).reduce((a, x) => a + (x.bars || 0), 0) || 1;
-  const hr = (s.harmony || []).length / bars;
+  const hr = (s.harmony || []).reduce((a, h) => a + (h.segs ? h.segs.length : 1), 0) / bars;
 
   // 踩镲细分：一小节里 hat 音符数
   const hats = (s.notes || []).filter((n) => n.piece === 'hat' || n.piece === 'openhat');

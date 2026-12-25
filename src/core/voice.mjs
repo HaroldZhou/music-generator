@@ -10,8 +10,33 @@
  * 合成层只在低音体感（bass 的 sub）这类"物理上采样给不了"的地方叠加。
  */
 import { INSTRUMENTS, ART } from '../config/instruments.mjs';
+import { biquadCoeffs } from './dsp.mjs';
 
 const TWO_PI = Math.PI * 2;
+const SQRT2 = Math.SQRT2;
+
+/** PolyBLEP 抗混叠残差：消除锯齿波/方波跳变沿在高频折返的数码毛刺 */
+function polyBlep(t, dt) {
+  if (dt <= 0 || dt >= 0.5) return 0;
+  if (t < dt) { const u = t / dt; return u + u - u * u - 1; }
+  if (t > 1 - dt) { const u = (t - 1) / dt; return u * u + u + u + 1; }
+  return 0;
+}
+
+/** 在指定位置附近找正斜率过零点，降低长音循环接缝的相位跳变 */
+function findZeroCrossing(ch, target, radius = 512) {
+  const lo = Math.max(1, target - radius);
+  const hi = Math.min(ch.length - 2, target + radius);
+  let best = target;
+  let bestDist = Infinity;
+  for (let i = lo; i <= hi; i++) {
+    if (ch[i - 1] <= 0 && ch[i] > 0) {
+      const d = Math.abs(i - target);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+  }
+  return best;
+}
 
 /** 确定性噪声（用于 FX/808 click；同输入同输出） */
 function noiseAt(i) {
@@ -95,40 +120,10 @@ function sampleDecayDbPerSec(data) {
   return data._decay;
 }
 
-/** RBJ 二阶高通（Butterworth Q），用于编曲层给单件乐器低切 */
-function hpCoeffs(fc, sr, q = 0.7071) {
-  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
-  const cw = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * q);
-  const a0 = 1 + alpha;
-  return {
-    b0: (1 + cw) * 0.5 / a0,
-    b1: -(1 + cw) / a0,
-    b2: (1 + cw) * 0.5 / a0,
-    a1: -2 * cw / a0,
-    a2: (1 - alpha) / a0,
-  };
-}
-
-/** RBJ 二阶低通，用于音箱箱体模拟的高频滚降 */
-function lpCoeffs(fc, sr, q = 0.7071) {
-  const w0 = 2 * Math.PI * Math.min(fc, sr * 0.45) / sr;
-  const cw = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * q);
-  const a0 = 1 + alpha;
-  return {
-    b0: (1 - cw) * 0.5 / a0,
-    b1: (1 - cw) / a0,
-    b2: (1 - cw) * 0.5 / a0,
-    a1: -2 * cw / a0,
-    a2: (1 - alpha) / a0,
-  };
-}
-
 /**
  * 采样重采样进总线。
  * @param {Float32Array[]} out 目标立体声总线
- * @param {Float32Array[]} send 混响发送总线
+ * @param {Float32Array[]|null} send 混响发送总线
  */
 function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) {
   const { data, ratio, gain } = sample;
@@ -136,6 +131,11 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   const step = ratio * (srcRate / sr);
   const startSamp = Math.round(note.start * sr);
   const srcLen = data.length;
+  const chL = data.channels[0];
+  const chR = data.channels[1] || data.channels[0];
+
+  // 音分微调（通鼓/镲的 tune 靠它区分不同鼓件）
+  const stepAdj = note.cents ? step * Math.pow(2, note.cents / 1200) : step;
 
   // 采样尾部保留自然衰减；松键后再放 release 秒
   const relSamp = Math.round((note.release != null ? note.release : (def.release || 0.2)) * sr);
@@ -143,27 +143,23 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   // 镲片 1.5s 的尾音不该被 0.3s 的音符时值砍掉。
   const natural = !(note.dur > 0);
   let durSamp = natural
-    ? Math.ceil(srcLen / Math.max(step, 1e-6))
+    ? Math.ceil(srcLen / Math.max(stepAdj, 1e-6))
     : Math.max(1, Math.round(note.dur * sr));
   // note.maxLen：one-shot 的"有效长度"上限。
-  // VCSL 的底鼓采样有 3 秒长，但 92% 的能量集中在前 0.1 秒，剩下 2.9 秒是房间底噪；
-  // 每一下都播完，密集段落里六七个尾巴叠在一起，低频就糊成一片。
-  // 真鼓采样器也是这么做的：只留有效衰减，超出的部分截掉。
   if (natural && note.maxLen > 0) durSamp = Math.min(durSamp, Math.round(note.maxLen * sr));
   const endSamp = Math.min(total, startSamp + durSamp + (natural ? 0 : relSamp));
   if (startSamp >= total) return;
 
-  // 超长音符：循环采样中段（真实采样器做法），否则线性播完。
+  // 超长音符：循环采样中段（真实采样器做法），过零点对齐 + 等功率交叉淡化，否则线性播完。
   // 打击乐是 one-shot，绝不循环。
-  const needLoop = !natural && durSamp > srcLen * 0.9;
-  const loopS = needLoop ? Math.floor(srcLen * 0.42) : 0;
-  const loopE = needLoop ? Math.floor(srcLen * 0.86) : srcLen - 1;
-  const xfade = 64;
+  const needLoop = !natural && durSamp * stepAdj > srcLen * 0.9 && srcLen > 1024;
+  const loopS = needLoop ? findZeroCrossing(chL, Math.floor(srcLen * 0.42)) : 0;
+  const loopE = needLoop ? findZeroCrossing(chL, Math.floor(srcLen * 0.86)) : srcLen - 1;
+  const loopSpan = Math.max(1, loopE - loopS);
+  const xfadeSamp = needLoop ? Math.min(Math.round(srcRate * 0.04), Math.floor(loopSpan * 0.25)) : 0;
 
   const vel = note.vel != null ? note.vel : 0.7;
   const vcurve = def.velCurve || 1;
-  // note.gain 是编曲层的"推子"：同一件乐器在不同曲风/段落里需要不同电平，
-  // 但乐器注册表里的 gain 是跨曲风共用的基准，不该为了一首曲子去改。
   const fader = note.gain != null ? note.gain : 1;
   const amp = def.gain * (zone.gain || 1) * gain * Math.pow(vel, vcurve) * gainScale * fader;
 
@@ -174,71 +170,74 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
   let compDb = 0;
   let compStepDb = 0;
   if (compMax > 0 && !natural && note.dur > 0.45) {
-    const decay = sampleDecayDbPerSec(data);            // 负值 = 衰减
-    const rate = Math.min(compMax, -decay);             // dB/秒，最多补 compMax
+    const decay = sampleDecayDbPerSec(data);
+    const rate = Math.min(compMax, -decay);
     if (rate > 0.3) { compStepDb = rate / sr; compStep = Math.pow(10, compStepDb / 20); }
   }
-  // 声像：乐器默认位置为主，编曲器给的 pan 只当 ±0.4 的偏移量，
-  // 避免编曲层的粗略声像把注册表里精心摆好的声部位置冲掉。
-  const panOff = note.pan != null ? note.pan * 0.4 : 0;
-  const [gl, gr] = panGains((def.pan || 0) + panOff);
+  // 声像：支持 panAbs 绝对声像（用于双轨电吉他对称摆位），默认则以注册表为中心偏移 ±0.4
+  const pan = note.panAbs ? (note.pan || 0) : (def.pan || 0) + (note.pan != null ? note.pan * 0.4 : 0);
+  const [gl, gr] = panGains(pan);
+  const sendL = 0.5 + 0.5 * gl * SQRT2;
+  const sendR = 0.5 + 0.5 * gr * SQRT2;
 
   // 起音去爆音：极短淡入（采样本身已有 attack，不能再用长包络）
   const fadeIn = note.legato ? Math.max(4, Math.round(sr * 0.002)) : Math.max(8, Math.round(sr * 0.0015));
-  const chL = data.channels[0];
-  const chR = data.channels[1] || data.channels[0];
 
-  // 音分微调（通鼓/镲的 tune 靠它区分不同鼓件）
-  const stepAdj = note.cents ? step * Math.pow(2, note.cents / 1200) : step;
   let pos = note.attackSkip ? Math.floor(note.attackSkip * srcRate) : 0;
   const vibDepth = note.vibDepth || 0, vibRate = note.vibRate || 5, vibDelay = note.vibDelay || 0;
   const glideFrom = note.glideFrom || 0, glideTime = Math.max(1e-3, note.glideTime || 0.08);
 
-  let i = 0;
   const n = endSamp - startSamp;
   const relStart = natural ? n : durSamp;   // 松键点（相对本音）；natural 时不释放
   const tailFade = Math.max(64, Math.round(sr * 0.006));
-  // maxLen 截断点上的淡出：截断处电平可能还有 −20dB，硬切会"咔"一下
-  const fullNatural = Math.ceil(srcLen / Math.max(step, 1e-6));
+  const fullNatural = Math.ceil(srcLen / Math.max(stepAdj, 1e-6));
   const cutFade = (natural && durSamp < fullNatural) ? Math.max(64, Math.round(sr * 0.015)) : 0;
 
-  // 编曲层低切（note.hp）：给钢琴/电吉他这类"跟贝斯抢低端"的声部让出低频，
-  // 低频让给贝斯和底鼓 sub，整体才不糊。默认不开，只有编曲器显式要求时才滤。
-  const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
+  const hpf = note.hp ? biquadCoeffs('highpass', note.hp, sr) : null;
   let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
   let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
-  // 编曲层高切（note.lp）：v1.37 新增。低切只能"让出低频"，不能让出**中高频**。
-  // 而"糊"的另一半来自 pad / 钟琴 / 弦乐挤在 1–4kHz —— 那一段该归主旋律和吉他，
-  // 铺底类乐器必须被切掉高频，否则每个声部都在抢同一块"存在感"。
-  const lpf = note.lp ? lpCoeffs(note.lp, sr) : null;
+  // 单层采样（如 Iowa 管弦/古筝）在较弱奏时补充轻度力度联动低通，避免"大声录音轻放"同时保留拨弦明亮度
+  const velLpFc = (sample.singleLayer && def.kind !== 'drumkit' && !note.lp && vel < 0.75)
+    ? (2800 + 14000 * Math.pow(vel, 1.1)) : 0;
+  const lpFc = note.lp || velLpFc;
+  const lpf = lpFc ? biquadCoeffs('lowpass', lpFc, sr) : null;
   let lx1L = 0, lx2L = 0, ly1L = 0, ly2L = 0;
   let lx1R = 0, lx2R = 0, ly1R = 0, ly2R = 0;
 
-  // 电吉他失真前级 + 箱体低通。
-  // 采样库里的电吉他是**干净 DI**（Karoryfer ShinyGuitar），没有音箱。
-  // 摇滚音色的本质是"前级过载产生大量互调谐波 + 箱体把 5k 以上砍掉"，
-  // 这两步不做，吉他在混音里就是一把拨弦，撑不起中频。
-  const driveAmt = note.drive || 0;
+  // 若启用总线音箱（note.ampBus），逐音符不做失真/箱体，交给 renderer 合并弦音后统一过音箱
+  const driveAmt = note.ampBus ? 0 : (note.drive || 0);
   const driveD = 1 + driveAmt * 16;
-  const driveNorm = Math.tanh(driveD) || 1;
-  // tanh 把 ±0.5 的干净信号推到 ±0.9，电平凭空涨 5dB —— 必须按实测比例压回来，
-  // 否则吉他会把整个中频顶起来（实测谱质心从 268Hz 冲到 431Hz）。
   const driveComp = driveAmt > 0 ? 0.55 : 1;
-  const cabLp = note.cab ? lpCoeffs(note.cab, sr) : null;
+  const cabLp = (!note.ampBus && note.cab) ? biquadCoeffs('lowpass', note.cab, sr) : null;
   let cx1L = 0, cx2L = 0, cy1L = 0, cy2L = 0;
   let cx1R = 0, cx2R = 0, cy1R = 0, cy2R = 0;
+
+  const readHermite = (arr, p) => {
+    const idx = Math.floor(p);
+    const f = p - idx;
+    const i0 = idx > 0 ? idx - 1 : 0;
+    const i1 = idx;
+    const i2 = idx + 1 < srcLen ? idx + 1 : srcLen - 1;
+    const i3 = idx + 2 < srcLen ? idx + 2 : srcLen - 1;
+    return hermite(arr[i0], arr[i1], arr[i2], arr[i3], f);
+  };
 
   for (let k = 0; k < n; k++) {
     const t = k / sr;
     const idx = Math.floor(pos);
     if (idx >= srcLen - 2) break;
-    const f = pos - idx;
-    const i0 = idx > 0 ? idx - 1 : 0;
-    const i1 = idx;
-    const i2 = idx + 1 < srcLen ? idx + 1 : srcLen - 1;
-    const i3 = idx + 2 < srcLen ? idx + 2 : srcLen - 1;
-    let l = hermite(chL[i0], chL[i1], chL[i2], chL[i3], f);
-    let r = hermite(chR[i0], chR[i1], chR[i2], chR[i3], f);
+    let l = readHermite(chL, pos);
+    let r = readHermite(chR, pos);
+    if (needLoop && xfadeSamp > 0 && pos >= loopE - xfadeSamp) {
+      const alpha = Math.min(1, Math.max(0, (pos - (loopE - xfadeSamp)) / xfadeSamp));
+      const altPos = pos - loopSpan;
+      if (altPos >= 0 && altPos < srcLen - 2) {
+        const wOut = Math.cos(alpha * Math.PI * 0.5);
+        const wIn = Math.sin(alpha * Math.PI * 0.5);
+        l = l * wOut + readHermite(chL, altPos) * wIn;
+        r = r * wOut + readHermite(chR, altPos) * wIn;
+      }
+    }
 
     if (hpf) {
       const yl = hpf.b0 * l + hpf.b1 * hx1L + hpf.b2 * hx2L - hpf.a1 * hy1L - hpf.a2 * hy2L;
@@ -254,7 +253,6 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
     }
 
     if (driveAmt > 0) {
-      // 拨得轻就少过载：力度参与前级增益，弱奏不会被削成同一块音墙
       const d = driveD * (0.45 + 0.75 * vel);
       const nrm = Math.tanh(d) || 1;
       l = (Math.tanh(l * d) / nrm) * driveComp;
@@ -275,19 +273,16 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
       if (rt >= 1) break;
       env *= Math.cos(rt * Math.PI * 0.5);
     }
-    // 采样自然衰减的补偿（逐样本乘法，不额外开方）
     if (compStep !== 1 && compDb < compMax) {
       compGain *= compStep;
       compDb += compStepDb;
       env *= compGain;
     }
-    // 采样提前耗尽：6ms 淡出，避免硬切造成"咔"的爆音
     if (idx > srcLen - tailFade) {
       const left = (srcLen - idx) / stepAdj;
       if (left <= 0) break;
       if (left < tailFade) env *= left / tailFade;
     }
-    // maxLen 截断处的淡出
     if (cutFade && n - k < cutFade) env *= (n - k) / cutFade;
 
     const o = startSamp + k;
@@ -295,29 +290,15 @@ function renderSample(out, send, sr, total, sample, note, def, zone, gainScale) 
     const a = amp * env;
     out[0][o] += l * a * gl;
     out[1][o] += r * a * gr;
-    if (def.send) {
-      send[0][o] += l * a * def.send;
-      send[1][o] += r * a * def.send;
+    if (send && def.send) {
+      send[0][o] += l * a * def.send * sendL;
+      send[1][o] += r * a * def.send * sendR;
     }
 
     const vibEnv = vibDepth > 0 ? Math.min(1, Math.max(0, (t - vibDelay) / 0.25)) : 0;
     const cents = glideFrom * Math.exp(-t / glideTime) + vibDepth * vibEnv * Math.sin(TWO_PI * vibRate * t);
     pos += stepAdj * Math.pow(2, cents / 1200);
-    if (needLoop && pos >= loopE) {
-      pos -= (loopE - loopS);
-      // 循环点 64 样本线性淡入，避免接缝咔哒
-      for (let w = 0; w < xfade && k + 1 + w < n; w++) {
-        const ww = w / xfade;
-        const oo = startSamp + k + 1 + w;
-        if (oo >= total) break;
-        const ii = Math.floor(pos) + w;
-        if (ii >= srcLen - 1) break;
-        const ll = chL[ii] * ww, rr = chR[ii] * ww;
-        out[0][oo] += ll * amp * gl;
-        out[1][oo] += rr * amp * gr;
-      }
-    }
-    i++;
+    if (needLoop && pos >= loopE) pos -= loopSpan;
   }
 }
 
@@ -334,16 +315,14 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   const fader = note.gain != null ? note.gain : 1;
   const amp = def.gain * Math.pow(vel, def.velCurve || 1) * gainScale * fader;
   const [gl, gr] = panGains(note.pan != null ? note.pan : (def.pan || 0));
+  const sendL = 0.5 + 0.5 * gl * SQRT2;
+  const sendR = 0.5 + 0.5 * gr * SQRT2;
   const f0 = 440 * Math.pow(2, (note.midi - 69) / 12);
 
-  // 逐音符高通：合成垫和钢琴一样会跟贝斯抢低频，编曲层需要能把它切掉
-  const hpf = note.hp ? hpCoeffs(note.hp, sr) : null;
+  const hpf = note.hp ? biquadCoeffs('highpass', note.hp, sr) : null;
   let hx1L = 0, hx2L = 0, hy1L = 0, hy2L = 0;
   let hx1R = 0, hx2R = 0, hy1R = 0, hy2R = 0;
-  // 编曲层高切（note.lp）：v1.37 新增。低切只能"让出低频"，不能让出**中高频**。
-  // 而"糊"的另一半来自 pad / 钟琴 / 弦乐挤在 1–4kHz —— 那一段该归主旋律和吉他，
-  // 铺底类乐器必须被切掉高频，否则每个声部都在抢同一块"存在感"。
-  const lpf = note.lp ? lpCoeffs(note.lp, sr) : null;
+  const lpf = note.lp ? biquadCoeffs('lowpass', note.lp, sr) : null;
   let lx1L = 0, lx2L = 0, ly1L = 0, ly2L = 0;
   let lx1R = 0, lx2R = 0, ly1R = 0, ly2R = 0;
 
@@ -369,8 +348,8 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   }
   const norm = 1 / Math.sqrt(freqs.length);
 
-  // 一阶低通状态（左右各一）
-  let lpL = 0, lpR = 0;
+  // 两级级联低通（12dB/oct），消除 6dB/oct 单极点压不住的混叠残余
+  let lpL = 0, lpR = 0, lp2L = 0, lp2R = 0;
   const nyq = sr * 0.45;
   const atk = Math.max(1, Math.round((p.attack || 0.01) * sr));
   const dec = Math.max(1, Math.round((p.decay || 0.2) * sr));
@@ -379,7 +358,6 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
   const n = endSamp - startSamp;
   for (let k = 0; k < n; k++) {
     const t = k / sr;
-    // 包络
     let env;
     if (k < atk) env = k / atk;
     else if (k < atk + dec) env = 1 - (1 - sus) * ((k - atk) / dec);
@@ -389,19 +367,26 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
       if (rt >= 1) break;
       env *= Math.cos(rt * Math.PI * 0.5);
     }
-    // 滤波包络
-    const cut = Math.min(nyq, (p.cutoff || 2000) * (1 + (p.cutoffEnv || 1) * Math.exp(-t * 6)));
+    const cut = Math.min(nyq, (p.cutoff || 2000) * 1.15 * (1 + (p.cutoffEnv || 1) * Math.exp(-t * 6)));
 
     let sL = 0, sR = 0;
     for (let v = 0; v < freqs.length; v++) {
+      const dt = freqs[v].f / sr;
       const ph = phases[v] + freqs[v].f * t;
       const frac = ph - Math.floor(ph);
       let w;
       switch (freqs[v].type) {
-        case 'square': w = frac < 0.5 ? 1 : -1; break;
-        case 'triangle': w = 4 * Math.abs(frac - 0.5) - 1; break;
-        case 'sawtooth': w = 2 * frac - 1; break;
-        default: w = Math.sin(TWO_PI * frac);
+        case 'square':
+          w = (frac < 0.5 ? 1 : -1) + polyBlep(frac, dt) - polyBlep((frac + 0.5) % 1, dt);
+          break;
+        case 'triangle':
+          w = 4 * Math.abs(frac - 0.5) - 1;
+          break;
+        case 'sawtooth':
+          w = 2 * frac - 1 - polyBlep(frac, dt);
+          break;
+        default:
+          w = Math.sin(TWO_PI * frac);
       }
       const sg = freqs[v].side ? 1 : -1;
       sL += w * (1 - sg * 0.25);
@@ -410,10 +395,10 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
     sL *= norm; sR *= norm;
 
     const a = 1 - Math.exp(-TWO_PI * cut / sr);
-    lpL += a * (sL - lpL);
-    lpR += a * (sR - lpR);
+    lpL += a * (sL - lpL); lp2L += a * (lpL - lp2L);
+    lpR += a * (sR - lpR); lp2R += a * (lpR - lp2R);
 
-    let yL = lpL, yR = lpR;
+    let yL = lp2L, yR = lp2R;
     if (hpf) {
       const hl = hpf.b0 * yL + hpf.b1 * hx1L + hpf.b2 * hx2L - hpf.a1 * hy1L - hpf.a2 * hy2L;
       hx2L = hx1L; hx1L = yL; hy2L = hy1L; hy1L = hl; yL = hl;
@@ -435,9 +420,9 @@ function renderSynth(out, send, sr, total, note, def, gainScale) {
     const o = startSamp + k;
     out[0][o] += yL * g * gl;
     out[1][o] += yR * g * gr;
-    if (def.send) {
-      send[0][o] += yL * g * def.send;
-      send[1][o] += yR * g * def.send;
+    if (send && def.send) {
+      send[0][o] += yL * g * def.send * sendL;
+      send[1][o] += yR * g * def.send * sendR;
     }
   }
 }
@@ -546,7 +531,7 @@ function render808(out, send, sr, total, note, def, gainScale) {
     if (t > dur) { const rt = (t - dur) / Math.max(1e-3, rel); if (rt >= 1) break; env *= Math.cos(rt * Math.PI * 0.5); }
     const o = start + k, a = amp * env;
     out[0][o] += y * a * gl; out[1][o] += y * a * gr;
-    if (def.send) { send[0][o] += y * a * def.send; send[1][o] += y * a * def.send; }
+    if (send && def.send) { send[0][o] += y * a * def.send; send[1][o] += y * a * def.send; }
   }
 }
 
@@ -588,7 +573,7 @@ function renderFx(out, send, sr, total, note, def, gainScale) {
     }
     const o = start + k, a2 = amp * env;
     out[0][o] += x * a2 * gl; out[1][o] += x * a2 * gr;
-    if (def.send) { send[0][o] += x * a2 * def.send; send[1][o] += x * a2 * def.send; }
+    if (send && def.send) { send[0][o] += x * a2 * def.send; send[1][o] += x * a2 * def.send; }
   }
 }
 

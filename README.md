@@ -3,14 +3,15 @@
 真实乐器采样驱动的音乐生成引擎。从 RuneSurvivor 里把音乐生成部分整块抽出、**推倒重写**：
 旧版的"21 个合成音色 + 少量 one-shot 采样点缀"方案全部废弃，不留兼容层。
 
-> **当前状态（v1.39，2026-12-16）**
+> **当前状态（v1.41，2026-12-18）**
 >
 > - 默认一次渲染 **7 首**：`pop` / `orchestra` / `trap` / `jrock` / 《潮汐》(tide) / 《烬灯》(ember) / `genre_jRock`。
-> - `npm test` **九道门禁**：乐理 **389/389**、采样齐全（79 banks / **2432 文件** / 1.81GB）、
->   命令自检、七首渲染验收、拍号、分轨抵消（−152dBFS）、**母带交付**（LUFS/真峰）、过门、**七首**回归基线。
-> - 标杆曲 jrock 现状（seed 42）：**LUFS −14.4**、真峰 **−0.96 dBTP**、Crest **15**、LRA **9.8**、谱质心 **657Hz**、相关度 **0.62**。
+> - `npm test` **九道门禁**：乐理 **399/399**、采样齐全（80 banks / **2688 文件** / 2.42GB）、
+>   命令自检、七首渲染验收、拍号、分轨抵消（−152.0dBFS）、**母带交付**（LUFS/真峰）、过门、**七首**回归基线；`npm run check:genre` 五曲风指纹最小距离 **0.16**（≥0.15）。
+> - 标杆曲 jrock 现状（seed 42）：**LUFS −14.5**、真峰 **−1.31 dBTP**、Crest **15**、LRA **9.8**、谱质心 **741Hz**、Side/Mid **−7.1 dB**、相关度 **0.68**（与 RADWIMPS 参照一致）、2kHz 带 **5.8%**。
+> - v1.41 新增：电吉他音箱+4×12 箱体总线（`src/core/dsp.mjs`）、PolyBLEP 合成抗混叠与过零循环淡化、调制混响+早期反射、平滑前视真峰限幅、M03 次级属与同主音借用、`voiceLeadChord` 声部进行、复合拍大拍乐句（含 `ember`）、以及 `from-genre` 曲风音色/律动分化。
 > - 母带口径：**EBU R128 积分 LUFS**（不再是整段 RMS）+ **4× 过采样真峰限幅 ≤ −1 dBTP**；新增**房间底噪**返回轨（安静段从数字静音 −240dBFS 变成 −82dBFS）。`--bits 24` 出 24bit，`--key D3` 整曲移调。
-> - 钢琴已换 **Salamander Grand Piano V3**（Yamaha C5，**16 力度层**，CC-BY 3.0，署名见 [`docs/sample-upgrade.md`](docs/sample-upgrade.md)）；jrock 相关度 0.62→**0.70**（参照 0.68）。
+> - 钢琴已换 **Salamander Grand Piano V3**（Yamaha C5，**16 力度层**，CC-BY 3.0，署名见 [`docs/sample-upgrade.md`](docs/sample-upgrade.md)）。
 > - 下文 v1.1–v1.38 是**逐版本历史**（做了什么/为什么）；**当前还剩什么只看
 >   [`docs/optimization-master.md`](docs/optimization-master.md)**，规则与实现状态看
 >   [`docs/composition-craft.md`](docs/composition-craft.md)，音源升级路线看

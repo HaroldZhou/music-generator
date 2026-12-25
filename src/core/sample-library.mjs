@@ -86,7 +86,8 @@ export class SampleLibrary {
       byMidi.get(s.midi).push(s);
     }
     const midis = [...byMidi.keys()].sort((a, b) => a - b);
-    this.index.set(id, { byMidi, midis, fixed });
+    const velCount = new Set(bank.samples.map((s) => s.vel)).size;
+    this.index.set(id, { byMidi, midis, fixed, singleLayer: velCount <= 1 });
   }
 
   /** 该 bank 的根音覆盖范围，供编曲器判断是否越界 */
@@ -251,7 +252,7 @@ export class SampleLibrary {
       // pieces 里的 gain 才是真正的"音乐平衡"，而不是在补偿录音师的推子位置。
       const lp = this.peakOf(data);
       const g = lp > 1e-9 ? Math.max(0.05, Math.min(32, PERC_REF_PEAK / lp)) : 1;
-      return { data, ratio: Math.pow(2, (midi - root) / 12), gain: g, root, calib: true };
+      return { data, ratio: Math.pow(2, (midi - root) / 12), gain: g, root, calib: true, singleLayer: ix.singleLayer };
     }
 
     // 力度差折算增益：相差一层时约 ±3dB，保证轻弹真的更轻
@@ -262,6 +263,7 @@ export class SampleLibrary {
       gain: Math.max(0.25, Math.min(1.6, velGain)),
       root,
       calib: false,
+      singleLayer: ix.singleLayer,
     };
   }
 

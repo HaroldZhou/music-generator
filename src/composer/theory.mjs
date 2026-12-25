@@ -207,6 +207,69 @@ export function triadOf(q) {
 }
 
 /**
+ * 声部进行（Voice Leading）：从前一个和弦排列出发，选择总半音移动量最小的转位与八度。
+ * 保持共同音不动、其余声部尽量级进（1–2 半音），消除伴奏层整体上下跳的"机械铺块感"。
+ *
+ * @param {number[]|null} prevNotes 上一个和弦的实际 MIDI 音高数组
+ * @param {number} rootMidi 目标和弦根音
+ * @param {string} quality 和弦性质
+ * @param {number} [lo=48]
+ * @param {number} [hi=84]
+ */
+export function voiceLeadChord(prevNotes, rootMidi, quality, lo = 48, hi = 84) {
+  const base = chordNotes(rootMidi, quality, 0);
+  const candidates = [];
+  for (let oct = -2; oct <= 2; oct++) {
+    for (let inv = 0; inv < base.length; inv++) {
+      const c = chordNotes(rootMidi, quality, oct, inv);
+      if (c[0] >= lo && c[c.length - 1] <= hi) candidates.push(c);
+    }
+  }
+  if (!candidates.length) {
+    const mid = (lo + hi) * 0.5;
+    const c = chordNotes(rootMidi, quality, 0, 0);
+    const shift = Math.round((mid - (c[0] + c[c.length - 1]) * 0.5) / 12) * 12;
+    return c.map((m) => m + shift);
+  }
+  if (!prevNotes || !prevNotes.length) {
+    const mid = (lo + hi) * 0.5;
+    return candidates.reduce((best, c) => {
+      const cm = (c[0] + c[c.length - 1]) * 0.5;
+      const bm = (best[0] + best[best.length - 1]) * 0.5;
+      return Math.abs(cm - mid) < Math.abs(bm - mid) ? c : best;
+    });
+  }
+  const prev = prevNotes.slice().sort((a, b) => a - b);
+  let best = candidates[0];
+  let bestCost = Infinity;
+  for (const c of candidates) {
+    const n = Math.min(prev.length, c.length);
+    let cost = 0;
+    for (let i = 0; i < n; i++) cost += Math.abs(c[i] - prev[i]);
+    for (let i = n; i < c.length; i++) {
+      cost += Math.min(...prev.map((p) => Math.abs(c[i] - p)));
+    }
+    cost += Math.max(0, (c[c.length - 1] - c[0]) - 15) * 0.25;
+    if (cost < bestCost) { bestCost = cost; best = c; }
+  }
+  return best;
+}
+
+/**
+ * 同主音借用和弦（M03）：大调借小调 iv / bVI / bVII，小调借多利亚 IV / 那不勒斯 bII。
+ */
+export function borrowedChord(rootMidi, kind) {
+  switch (kind) {
+    case 'iv': return { deg: 3, q: 'min', root: rootMidi + 5, borrowed: 'iv' };
+    case 'bVI': return { deg: 5, q: 'maj', root: rootMidi + 8, borrowed: 'bVI' };
+    case 'bVII': return { deg: 6, q: 'maj', root: rootMidi + 10, borrowed: 'bVII' };
+    case 'IV': return { deg: 3, q: 'maj', root: rootMidi + 5, borrowed: 'IV' };
+    case 'bII': return { deg: 1, q: 'maj', root: rootMidi + 1, borrowed: 'bII' };
+    default: return { deg: 3, q: 'min', root: rootMidi + 5, borrowed: 'iv' };
+  }
+}
+
+/**
  * 和声色彩：按"小节在段落里的位置"给三和弦上色。
  *
  * 为什么需要：`realizeProgression` 只会产出 maj / min 两种质量，
@@ -452,7 +515,7 @@ export function meterSpec(ts) {
     accents.push(+acc.toFixed(6));
     acc += g * beatQuarters;
   }
-  return { ...m, barBeats, beatQuarters, accents, beatGroup: m.grouping[0] * beatQuarters, compound: beatQuarters > 1 };
+  return { ...m, barBeats, beatQuarters, accents, beatGroup: m.grouping[0] * beatQuarters, compound: m.feel.startsWith('compound') };
 }
 
 /**

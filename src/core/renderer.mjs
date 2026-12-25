@@ -8,6 +8,7 @@ import { INSTRUMENTS, MIX } from '../config/instruments.mjs';
 import { renderNote } from './voice.mjs';
 import { processReverb } from './reverb.mjs';
 import { master, compress } from './master.mjs';
+import { processGuitarAmpCab } from './dsp.mjs';
 import { applyPhrasing } from '../composer/phrasing.mjs';
 import { measureSections, buildGainPoints, applyGainCurve } from './automation.mjs';
 
@@ -111,6 +112,24 @@ export function renderScore(score, opts) {
   const duckBus = sc ? [new Float32Array(total), new Float32Array(total)] : null;
   const duckSend = sc ? [new Float32Array(total), new Float32Array(total)] : null;
 
+  // 电吉他音箱总线（v1.41）：同一件带 ampBus 的乐器（如 egtr）先各自累加干净 DI 再统一过音箱+箱体，
+  // 保证多弦强力和弦之间产生真实的互调失真与 2–4kHz 箱体共振，同时分轨抵消仍严格对齐。
+  const ampBuses = new Map();
+  const ampBusFor = (n) => {
+    const key = stemKeyOf(n);
+    let ab = ampBuses.get(key);
+    if (!ab) {
+      const def = INSTRUMENTS[n.inst];
+      ab = {
+        buf: [new Float32Array(total), new Float32Array(total)],
+        drive: new Float32Array(total),
+        sendAmt: (def && def.send) || 0,
+      };
+      ampBuses.set(key, ab);
+    }
+    return ab;
+  };
+
   const notes = score.notes.slice().sort((a, b) => a.start - b.start);
   let done = 0;
   const t0 = Date.now();
@@ -119,12 +138,16 @@ export function renderScore(score, opts) {
     let busCtx = ctx;
     if (isDucked) {
       busCtx = { sr, total, lib: opts.library, out: duckBus, send: duckSend };
+    } else if (n.ampBus && !isDrum(n)) {
+      const ab = ampBusFor(n);
+      const s0 = Math.max(0, Math.round(n.start * sr));
+      const s1 = Math.min(total, Math.round((n.start + (n.dur || 0.5) + 0.3) * sr));
+      const drv = n.drive || 0;
+      for (let k = s0; k < s1; k++) if (drv > ab.drive[k]) ab.drive[k] = drv;
+      busCtx = { sr, total, lib: opts.library, out: ab.buf, send: null };
     } else if (drumSend && isDrum(n)) {
       busCtx = { sr, total, lib: opts.library, out: drumBus || bufFor(stemKeyOf(n)), send: drumSend };
     } else if (musicBus && !isDrum(n)) {
-      // v1.37 修 bug：分轨模式下，非鼓声部原来直接进 musicBus，
-      // 于是 `stems` 只剩鼓和贝斯——钢琴/吉他/弦乐/pad 全丢了。
-      // 现在分轨时先写各自的 buffer，最后再求和进 musicBus（与整轨等价）。
       busCtx = stemBuf
         ? { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send: musicSend }
         : { sr, total, lib: opts.library, out: musicBus, send: musicSend };
@@ -135,6 +158,21 @@ export function renderScore(score, opts) {
     done++;
     if (opts.onProgress && done % 200 === 0) {
       opts.onProgress(done / notes.length);
+    }
+  }
+
+  for (const [key, ab] of ampBuses) {
+    processGuitarAmpCab(ab.buf, ab.drive, sr);
+    const dst = stemBuf ? bufFor(key) : (musicBus || out);
+    const sDst = musicSend || send;
+    for (let i = 0; i < total; i++) {
+      const l = ab.buf[0][i], r = ab.buf[1][i];
+      dst[0][i] += l;
+      dst[1][i] += r;
+      if (ab.sendAmt) {
+        sDst[0][i] += l * ab.sendAmt;
+        sDst[1][i] += r * ab.sendAmt;
+      }
     }
   }
 

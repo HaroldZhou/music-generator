@@ -10,7 +10,7 @@
  *   5. 配器只有 6 层且弦乐 −32dB（等于没写）→ 本曲 7 层，按频段分工。
  *   6. 底鼓 −10.6dB 比旋律响 8dB → 本曲给每个底鼓音加 note.gain 0.55。
  */
-import { SCALES, realizeProgression, spreadProgression, chordNotes, colorChord, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
+import { SCALES, realizeProgression, spreadProgression, chordNotes, colorChord, voiceLeadChord, triadOf, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
 import { realizePhrase } from './melody.mjs';
 import { FILLS, pickFill } from './fills.mjs';
 
@@ -179,7 +179,7 @@ export function composeTide(opt = {}) {
         plan: PLANS[big ? 'chorus' : 'verse'][idx % 4],
         scale: SCALE, keyMidi: slice[0].key,
         register: big ? 24 : 12,
-        bars: slice.length, beat, barBeats,
+        bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
         startTime: slice[0].t0,
         chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
         velBase: big ? 0.58 : 0.46,
@@ -198,7 +198,7 @@ export function composeTide(opt = {}) {
           motif: base.map((x) => ({ d: 2 * base[0].d - x.d, b: x.b })),
           plan: ['identity', 'retro'],
           scale: SCALE, keyMidi: slice[0].key,
-          register: 12, bars: slice.length, beat, barBeats,
+          register: 12, bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
           startTime: slice[0].t0,
           chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
           velBase: 0.26, breath: 0.5, snap: 2, hiOffset: 10,
@@ -221,6 +221,8 @@ export function composeTide(opt = {}) {
     return m - 1;
   };
 
+  let prevStrVoicing = null;
+  let prevPadVoicing = null;
   for (let i = 0; i < grid.length; i++) {
     const { sec, b, t0 } = grid[i];
     const role = sec.role;
@@ -276,10 +278,11 @@ export function composeTide(opt = {}) {
       }
     }
 
-    /* L3 钢琴右手：6/8 的分解（每小节 6 个八分，不是均匀机械音阶） */
+    /* L3 钢琴右手：6/8 的分解（每小节 6 个八分，带延音踏板到换和弦前） */
     if (pianoIn && (role !== 'intro' || b >= 2)) {
       for (const sg of segs) {
         const endAt = segs.indexOf(sg) + 1 < segs.length ? segs[segs.indexOf(sg) + 1].at : barBeats;
+        const pedalEnd = t0 + endAt * beat - 0.03;
         const cc = sg.chord;
         const tones = chordNotes(cc.root + 12, cc.q);
         const pat = [tones[0], tones[2] ?? tones[0] + 7, tones[1] ?? tones[0] + 4,
@@ -288,29 +291,34 @@ export function composeTide(opt = {}) {
         for (let k = 0; k < n; k++) {
           const m = pat[k % pat.length];
           add('piano', m, t0 + (sg.at + k * 0.5) * beat, beat * 0.4,
-            (hook ? 0.32 : 0.26) * (k === 0 ? 1.12 : 0.9), 0.16, { hp: 150, gain: 1.35 });
+            (hook ? 0.32 : 0.26) * (k === 0 ? 1.12 : 0.9), 0.16, { hp: 150, gain: 1.35, pedalEnd });
         }
       }
     }
 
-    /* L4 弦乐：长音铺和声（低区大提 + 高区小提），副歌抬高八度 */
+    /* L4 弦乐：长音铺和声（声部进行就近转位），副歌抬高八度 */
     if (stringsIn) {
       for (const sg of segs) {
         const endAt = segs.indexOf(sg) + 1 < segs.length ? segs[segs.indexOf(sg) + 1].at : barBeats;
         const durSec = ((endAt - sg.at) / barBeats) * bar * 0.96;
-        const tones = chordNotes(sg.chord.root, sg.chord.q);
-        for (const m of tones) {
+        prevStrVoicing = voiceLeadChord(prevStrVoicing, sg.chord.root, triadOf(sg.chord.q), 50, 74);
+        for (const m of prevStrVoicing) {
           add('strings', m, t0 + sg.at * beat, durSec, hook ? 0.42 : 0.3, 0.2, { art: 'long', hp: 300, gain: 3.4 });
           if (hook) add('strings', m + 12, t0 + sg.at * beat, durSec, 0.3, 0.28, { art: 'long', hp: 240, gain: 2.4 });
         }
       }
+    } else {
+      prevStrVoicing = null;
     }
 
-    /* L5 垫底：副歌与桥段 */
+    /* L5 垫底：副歌与桥段（声部进行） */
     if (hook || role === 'bridge') {
-      for (const m of chordNotes(c.root + 12, c.q)) {
+      prevPadVoicing = voiceLeadChord(prevPadVoicing, c.root + 12, c.q, 60, 84);
+      for (const m of prevPadVoicing) {
         add('pad', m, t0, bar * 0.96, 0.32, 0.3, { art: 'long', gain: 0.34, hp: 380 });
       }
+    } else {
+      prevPadVoicing = null;
     }
 
     /* L6 鼓：底鼓大拍、军鼓第 4 个八分、踩镲八分（重音在大拍） */

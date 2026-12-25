@@ -1,6 +1,6 @@
 {
   "name": "music-generator",
-  "version": "1.40.0",
+  "version": "1.41.0",
   "private": true,
   "type": "module",
   "description": "真实乐器采样驱动的流行/交响/国风/日式轻摇滚音乐生成引擎（零依赖）",
@@ -12,6 +12,7 @@
     "verify": "node tools/verify.mjs out/pop.wav out/orchestra.wav out/trap.wav out/jrock.wav out/tide_6-8_168.wav out/ember_6-8_152.wav out/genre_jRock.wav",
     "audit": "node tools/audit_arrangement.mjs out/pop.score.json",
     "midi": "node tools/export_midi.mjs out/trap.score.json out/trap.mid",
+    "import:midi": "node tools/import_midi.mjs",
     "manifest": "python tools/build_manifest.py",
     "samples": "python tools/import_vcsl.py && python tools/fetch_samples.py && python tools/build_manifest.py",
     "theory": "node tools/verify_theory.mjs",
@@ -56,6 +57,7 @@
     "hf": "node tools/probe_hf.mjs out/jrock.wav out/refs/Emotions-Run-High.wav",
     "cym": "node tools/probe_cym.mjs samples/vcsl/cymbal/susCymb1_hit_f1.wav samples/vcsl/cymbal/susCymb1_hit_stick_f1.wav",
     "regress": "node tools/regress.mjs --check",
-    "regress:save": "node tools/regress.mjs --save"
+    "regress:save": "node tools/regress.mjs --save",
+    "idle": "node tools/make_idle_bgm.mjs"
   }
 }

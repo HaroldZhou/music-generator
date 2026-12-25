@@ -44,6 +44,8 @@ const QUAL_SUFFIX = {
 };
 const MAJOR_Q = new Set(['maj', 'dom7', 'maj7', 'add9', 'aug', 'sus4', 'maj9']);
 const romanOf = (h) => {
+  if (h.secDom) return h.secDom;
+  if (h.borrowed) return h.borrowed;
   let base = ROMAN[h.deg] || String(h.deg);
   // 大小写跟着**实际和弦质量**走，不能只看调式：
   // 小调里的 V 是借和声小调升起来的大三和弦，必须写 V 而不是 v。
@@ -94,6 +96,11 @@ console.log(`色彩覆盖率 ${pct(colored, flat.length)}%（${colored}/${flat.l
 const inverted = flat.filter((h) => h.inv > 0).length;
 console.log(`转位 ${inverted} 处（${pct(inverted, flat.length)}%）` +
   (inverted === 0 ? '  ⚠ 低音永远弹根音' : ''));
+const secDoms = flat.filter((h) => h.secDom).map((h) => h.secDom);
+const borroweds = flat.filter((h) => h.borrowed).map((h) => h.borrowed);
+if (secDoms.length || borroweds.length) {
+  console.log(`次级属/借用：次级属 ${secDoms.length} 处（${[...new Set(secDoms)].join(', ') || '无'}） · 同主音借用 ${borroweds.length} 处（${[...new Set(borroweds)].join(', ') || '无'}）`);
+}
 
 /* ---------- 3. 逐段走向 ---------- */
 const byRole = new Map();

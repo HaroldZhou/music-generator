@@ -558,6 +558,8 @@ export const GROUPS = {
 /** 混音总线预设：流行更紧、交响更宽更长混响；targetLufs 是**积分 LUFS**（v1.39 起） */
 export const MIX = {
   pop: {
+    musicBus: { gain: 1.0, glue: { threshold: -19, ratio: 1.4, kneeDb: 8, attack: 0.025, release: 0.24 } },
+    drumRoom: { seconds: 0.36, decay: 4.0, preDelay: 0.008, mix: 0.45, width: 1.0, wetHp: 380, wetGain: 6.5 },
     reverb: { seconds: 1.6, decay: 3.0, preDelay: 0.012, mix: 0.16, width: 0.9, wetHp: 220 },
     roomTone: { dbfs: -74, lp: 2400, hp: 70 },
     master: {
@@ -578,6 +580,8 @@ export const MIX = {
     },
   },
   wide: {
+    musicBus: { gain: 1.0, glue: { threshold: -22, ratio: 1.5, kneeDb: 8, attack: 0.028, release: 0.25 } },
+    drumRoom: { seconds: 0.30, decay: 4.2, preDelay: 0.006, mix: 0.35, width: 1.0, wetHp: 450, wetGain: 5.5 },
     reverb: { seconds: 1.9, decay: 2.8, preDelay: 0.018, mix: 0.18, width: 1.0, wetHp: 250 },
     roomTone: { dbfs: -77, lp: 2400, hp: 60 },
     master: {
@@ -626,7 +630,7 @@ export const MIX = {
       // 我们原来是 −16.5，比商业 J-rock 轻 6.3dB —— 在播放列表里会明显"小一号"。
       // 取 −12.5 是折中：既补上大部分响度差，又不追到 −10 那种把 Crest 压到 10 的程度
       // （我们的 Crest 13.2 仍比参照的 10.2 保留更多瞬态）。
-      drive: 0.07, ceiling: 0.94, width: 1.45, targetLufs: -14.5, truePeakDb: -1.0,
+      drive: 0.07, ceiling: 0.94, width: 1.18, targetLufs: -14.5, truePeakDb: -1.0,
       // v1.14：总线 EQ（jrock 专用，其它曲风不配 eq 就完全跳过）。
       //
       // 标定过程踩了两个坑，都是口径问题：

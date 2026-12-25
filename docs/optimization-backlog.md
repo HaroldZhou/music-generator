@@ -3524,3 +3524,46 @@ pop 的稀疏段落里钢琴比原来低 6–8dB，LRA 从 16 直接飙到 **28.
 `samples/` 不入库，新克隆需重跑：下载 → `ffmpeg -ar 44100 -sample_fmt s16` →
 `node tools/import_salamander.mjs samples/salamander/piano`。
 署名（CC-BY 3.0 强制要求）写在 [`docs/sample-upgrade.md`](sample-upgrade.md) 与 README。
+
+---
+
+## 45. v1.41（2026-12-18）：DSP 真实度提升 + M03 / M08 / `from-genre` 分化闭环
+
+### 45.1 做了什么
+
+1. **DSP 与音色质感**（`src/core/dsp.mjs`、`voice.mjs`、`reverb.mjs`、`master.mjs`、`renderer.mjs`、`sample-library.mjs`、`instruments.mjs`）：
+   - 抽出共享 RBJ 双二阶模块，新增**电吉他音箱 + 4×12 箱体总线**（`processGuitarAmpCab`）：同一乐器的强力和弦先汇入 `ampBus` 再过非对称电子管削波与双麦不对称箱体共振，产生真实弦间互调与 2–4kHz 临场感；同时修正 `egtr` `panAbs` 对称摆位（±0.64）。
+   - `voice.mjs`：合成振荡器加入 **PolyBLEP 抗混叠** + 两级 12dB/oct 级联低通；长音循环改用**过零点对齐 + 等功率交叉淡化**；为单层采样（`singleLayer`）在轻力度时补充柔和联动低通；混响发送改带立体声像。
+   - `reverb.mjs`：奇数号梳状滤波器加轻微正弦调制打散金属共鸣，并补充 7–38ms 立体声早期反射。
+   - `master.mjs`：用连续反向斜率包络替代阶跃 `slidingMin`，并在 LUFS 迭代前加真峰预限幅；`pop`/`wide` 预设补充 `musicBus` 与 `drumRoom` 参数，`jrock` 母带宽度从 1.45 收到 1.18（立体声相关度回到商业参照 0.68）。
+2. **M03 次级属 + 同主音借用**：
+   - `jrock.mjs`（`chorus2/3` 第 3 小节 `V7/vi`、尾奏 `iv`）、`pop.mjs`（`pre` `V7/V`、尾奏 `bII`，补全 `harmony` 元数据）、`from-genre.mjs`（`V7/vi` 与尾奏 `iv`/`bII`）全部落地；`tools/analyze_harmony.mjs` 增加次级属与借用展示。
+3. **声部进行、踏板与复合拍乐句（M08 遗留）**：
+   - `theory.mjs` 新增 `voiceLeadChord`（最小半音移动转位），接入 `pop` / `jrock` / `tide` / `ember` / `from-genre`；`phrasing.mjs` 支持键盘延音踏板 `pedalEnd`。
+   - 修正 `meterSpec().compound` 判定（改按 `feel.startsWith('compound')`，此前误用 `beatQuarters > 1` 导致 6/8 判为 false），`melody.mjs` 与 `jrock` / `tide` / `ember` / `from-genre` 均按大拍 `beatGroup` 对齐强拍。
+4. **`from-genre` 曲风分化**：
+   - `pickLayers(g)` 按曲风身份选乐器（`jRock` 选 `egtr` + `glock`、`cityPop` 选 `epiano/cp80/brass`、`guofengTrap` 选 `guzheng/xiao/eight08/trapkit`、`folk` 选 `guitar/perc`）；
+   - 分化四类低音织体与四类和声织体，并真正落实 `triplet` / `shaker` / `brush` / `none` 踩镲与 `trapkit` 过门；修正慢速曲风 `notesPerBar` 下限（消除 `ballad`/`folk` 0.92 超标提醒）。
+
+### 45.2 实测结果
+
+- **jrock vs RADWIMPS**：Side/Mid **−7.1 vs −7.1**、相关度 **0.68 vs 0.68**、单声道损失 **−0.8 vs −0.8**、谱质心 662→**741Hz**、2kHz 带 3.4%→**5.8%**、LUFS **−14.5**、真峰 **−1.31 dBTP**。
+- **曲风指纹（`npm run check:genre`）**：5 曲风全部通过单曲审计（0 警告），最小指纹距离从 **0.06**（`ballad ↔ guofengTrap`）提升至 **0.16**（`jRock ↔ cityPop`，`ballad ↔ guofengTrap` 拉开到 **0.29**）。
+- **门禁**：`verify_theory` **399/399**、采样 **80 banks / 2688 文件 / 0 缺失**、分轨抵消 **−152.0 dBFS**、LUFS/真峰全部通过、`regress` 0 漂移。
+
+### 45.3 补充落地（M06/M07 拍号推广 + Walking Bass + `--loud` 预设）
+
+- **M06/M07 全编曲器打通**：`pop.mjs`、`trap.mjs`、`orchestra.mjs` 与 `src/index.mjs` 均已接入 `meterSpec` 与 `grooveFromMeter`，`--meter 3/4` 实测通过 `check_meter.mjs`（`pop_3-4` 771 音、`orchestra_3-4` 432 音、`trap_3-4` 994 音），且 4/4 默认输出零漂移（`regress` 0 项超容差）。
+- **M12 Walking Bass**：`from-genre.mjs` 为 `cityPop` / `soul` 新增四分音符 `walking` bass 形态（根音→三音→五音→下一根音导音）。
+- **`--loud` 商业响度预设**：`src/index.mjs` 新增 `--loud` 开关（经 `masterOverrides` 启用 `-10.0 LUFS` 目标与更紧压缩，输出带 `_loud` 后缀）；实测 `jrock_loud` 达到 **−11.2 LUFS / −1.00 dBTP**（RMS 从 −17.3 抬至 −14.0 dB）。
+
+### 45.4 补充落地（`jrock` 大跳填平与编曲审计清零 + MIDI 导入）
+
+- **`jrock` 旋律跳进填平**：将 `fillLeaps` 抽到 `src/composer/melody.mjs` 供 `jrock.mjs` 与 `from-genre.mjs` 复用；`jrock` 大跳反向填平率从 **42%（8/19）** 提升至 **89%（17/19） ✓**。
+- **`jrock` 编曲审计清零**：钟琴点缀从 `intro` 末小节移至 `inter` 首小节，保持全曲 2 音不变，使 `intro` 从 5 件降为 4 件，`audit_arrangement` 达到 **`failCount: 0`**。
+- **零依赖 MIDI 导入（`tools/import_midi.mjs`）**：支持 SMF Type 0 / Type 1、VLQ、running status、多速度表（tempo map）、拍号解析、轨道名→引擎乐器映射与通道 10 鼓件映射；新增 `npm run import:midi`。实测 `pop`（4/4，957 音）与 `pop_3-4`（3/4，771 音）导→导回 **100% 音符与乐器无损**且通过 `check_meter`。
+
+### 45.5 仍然没做
+
+- 2–4kHz 泛音差距（5.8%/1.3% vs 参照 9.7%/4.4%）仍需鼓/镲/吉他源采样升级或激励器门禁；
+- `jrock` `analyze_density`（v1.35 刻意将 chorus2/3 踩镲退回 8 分以让位音色，需确认是否调整目标口径）。

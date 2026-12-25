@@ -28,8 +28,8 @@
  */
 import { FILLS, pickFill } from './fills.mjs';
 import { transformMotif } from './melody.mjs';
-import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, sixteenthsOk, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
-import { realizePhrase } from './melody.mjs';
+import { SCALES, CHORDS, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, triadOf, voiceLeadChord, secondaryDominant, borrowedChord, sixteenthsOk, meterSpec, grooveFromMeter, rng, clamp } from './theory.mjs';
+import { realizePhrase, fillLeaps } from './melody.mjs';
 
 const TEMPO = 168;
 const KEY = 50;                       // D3
@@ -272,25 +272,27 @@ export function composeJrock(opt = {}) {
     if (list.length < 2) continue;
     const last = list[list.length - 1];
     if (isChorusRole(sec.role) && list.length >= 3) {
-      // 最后 3 小节做成 turnaround：IV | ii7 → V7 | I。
-      //
-      // v1.21（M01）：倒数第 2 小节切成**两个和弦段**（ii7 占前 2 拍、V7 占后 2 拍）。
-      // 这是和声节奏的第一次变化——原来全曲恒定 1 和弦/小节，`analyze_harmony`
-      // 每次都报"全曲恒定，没有一次加密或拉长"。副歌最后两拍提前进属和弦，
-      // 是流行/摇滚最标准的"推进"手法，也是唯一不需要改全局循环结构的位置。
+      // M03（v1.41）：chorus2/chorus3 第 3 小节（IV-V-iii-vi 里的 iii）升级为次级属 V7/vi（III7），
+      // 产生日系轻摇滚标志性的半音导音拉扯（A#→B）。
+      if ((sec.role === 'chorus2' || sec.role === 'chorus3') && list.length >= 4 && !list[2].segs) {
+        const key = list[2].key;
+        const sd = secondaryDominant(key, SCALE, 5, 0);
+        list[2].chord = { deg: 2, q: sd.quality, root: sd.root, secDom: 'V7/vi' };
+      }
       const key = last.key;
-      // 倒数第 3 小节用 vi：vi → ii7 → V7 → I 是一条完整的五度循环，
-      // 比放 IV 好（副歌第 5 小节本来就是 IV，再放 IV 会连着两个 IV）。
       list[list.length - 3].chord = chordOf(key, 5);   // vi
       const vBar = list[list.length - 2];
-      vBar.chord = chordOf(key, 4);                    // 主和弦记 V（上色后成 V7）
+      vBar.chord = chordOf(key, 4);
       vBar.segs = [
         { at: 0, chord: chordOf(key, 1) },             // ii7（前 2 拍）
         { at: 2, chord: chordOf(key, 4) },             // V7（后 2 拍）
       ];
       last.chord = chordOf(key, 0);                    // I
     } else if (sec.role === 'pre' || sec.role === 'pre2' || sec.role === 'bridge') {
-      last.chord = chordOf(last.key, 4);                    // 半终止
+      last.chord = chordOf(last.key, 4);
+    } else if (sec.role === 'outro' && list.length >= 4) {
+      // M03：尾奏第 3 小节借用同主音小下属 iv（IV → iv → V），做经典的日系小调下属色彩收束
+      list[2].chord = borrowedChord(last.key, 'iv');
     }
   }
 
@@ -331,7 +333,7 @@ export function composeJrock(opt = {}) {
         plan: pickPlan(big, planIdx, r),
         scale: SCALE, keyMidi: slice[0].key,
         register: big ? 24 : 12,
-        bars: slice.length, beat, barBeats,
+        bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound,
         startTime: slice[0].t0,
         chords: slice.map((g) => ({ root: g.chord.root, q: g.chord.q })),
         velBase: big ? 0.62 : 0.48,
@@ -343,6 +345,7 @@ export function composeJrock(opt = {}) {
         hiOffset: big ? (sec.role === 'chorus3' ? 14 : 12) : 12,
         r, phraseIndex: idx, isChorus: big,
       });
+      fillLeaps(line, SCALE, slice[0].key);
       for (const n of line) {
         // 钢琴在 J-Rock 里是"色彩"不是"主体"：分轨实测它比失真吉他响 1.5dB，
         // 而 500Hz 一带的能量有 76% 来自钢琴 —— 这正是整首"糊"的来源。
@@ -413,6 +416,8 @@ export function composeJrock(opt = {}) {
     return m - 1;
   };
 
+  let prevPadVoicing = null;
+  let prevStrVoicing = null;
   for (let i = 0; i < grid.length; i++) {
     const { sec, b, t0 } = grid[i];
     const role = sec.role;
@@ -541,11 +546,13 @@ export function composeJrock(opt = {}) {
       //   力度 ×0.94（右手力度本来就不会两次一样）
       //   cents +3（3 音分，约 0.17%，刚好破坏相位锁定又不走音）
       // gain 从 1.30 降到 0.92（1.30/√2）：两轨等功率叠加，总响度不变。
+      // v1.41：显式 panAbs + ampBus。此前 egtr 注册表 pan=-0.32 导致右轨 0.72×0.4-0.32=-0.032（几乎居中），
+      // 现在真正对称摆到 ±0.76，并让三根弦先汇总到电吉他总线再过非对称音箱/4×12箱体模型。
       for (const m of power) {
-        add('egtr', m, t0 + bt * beat, dur, vel, -0.72,
-          { art: 'long', hp: 200, drive, cab: 6000, gain: 0.92 });
-        add('egtr', m, t0 + bt * beat + 0.016, dur, vel * 0.86, 0.72,
-          { art: 'long', hp: 230, drive, cab: 5400, gain: 0.92, cents: 6 });
+        add('egtr', m, t0 + bt * beat, dur, vel, -0.64,
+          { art: 'long', hp: 190, drive, cab: 5900, gain: 0.92, panAbs: true, ampBus: true });
+        add('egtr', m, t0 + bt * beat + 0.016, dur, vel * 0.86, 0.64,
+          { art: 'long', hp: 215, drive, cab: 5400, gain: 0.92, cents: 6, panAbs: true, ampBus: true });
       }
     }
 
@@ -679,15 +686,10 @@ export function composeJrock(opt = {}) {
 
     /* 弦乐：只在最后一遍副歌，长音把高频托起来（日系最后一段的标准做法） */
     if (role === 'chorus3') {
-      // vel 0.15→0.62、hp 120→200。原来 0.15 的力度让分轨电平落到 −67.9dB，
-      // 全曲能量占比 0.0% —— "最后一遍副歌加弦乐托起来"这个设计实际没发生。
-      // hp 提到 200 是因为弦乐一进来就会占 500–1k（当前 7.4%，参照 4.8%），
-      // 让它在 200Hz 以下给贝斯/底鼓让路。
-      // 弦乐用三和弦骨架：add9 在 +12 的八度上会多出 14 个半音，叠到弦乐本来
-      // 就高的音区会顶到 [36,100] 的上限。键盘负责色彩、弦乐负责厚度，这是常规配器。
-      // v1.37：弦乐加 1.8k 高切。实测它 55% 的能量在 1–4kHz，而它本来只该做"厚度"。
-      // 加上 pad 的高切，1–4kHz 就从"6 个声部抢"变成"钢琴+吉他+军鼓 3 个"。
-      for (const m of chordNotes(c.root + 12, triadOf(c.q))) add('strings', m + 12, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200, lp: 1800 });
+      prevStrVoicing = voiceLeadChord(prevStrVoicing, c.root + 12, triadOf(c.q), 64, 88);
+      for (const m of prevStrVoicing) add('strings', m, t0, bar * 0.98, 0.62, 0.42, { art: 'long', hp: 200, lp: 1800 });
+    } else {
+      prevStrVoicing = null;
     }
 
     /* 段落末尾过门（M10）：表在 fills.mjs，坐标是"相对小节末尾的负拍数" */
@@ -707,19 +709,17 @@ export function composeJrock(opt = {}) {
       }
     }
 
-    /* 铺底层：只在副歌，长音托住高频 */
+    /* 铺底层：只在副歌，长音托住高频（声部进行就近转位，消除跳块） */
     if (hook) {
-      const pad = chordNotes(c.root + 12, c.q);
-      // 分轨实测 pad 有 53% 能量落在 500Hz，和钢琴抢同一块地方 —— 这是"糊"的另一半来源
-      // vel 0.16→0.42：同样是被 velocity 语义迁移落下的（原来双重衰减后只有 −38.2dB，
-      // 且抽到最软的振荡器力度）。0.42 拿到正常音色，gain 0.65 保持设计电平。
-      for (const m of pad) // v1.37：pad 加 2.2k 高切。实测它 46% 的能量落在 1–4kHz，和钢琴/吉他抢同一块。
-        // 铺底乐器的职责是"厚度"，不是"存在感"——存在感留给主旋律。
+      prevPadVoicing = voiceLeadChord(prevPadVoicing, c.root + 12, c.q, 60, 84);
+      for (const m of prevPadVoicing)
         add('pad', m, t0, bar * 0.96, 0.42, 0.5, { art: 'long', gain: 0.55, hp: 260, lp: 2200 });
+    } else {
+      prevPadVoicing = null;
     }
 
-    /* 点缀：钟琴只在前奏末小节与尾奏首小节 */
-    if ((role === 'intro' && b === sec.bars - 1) || (role === 'outro' && b === 0)) {
+    /* 点缀：钟琴只在间奏首小节与尾奏首小节（让 intro 保持 ≤ 4 件乐器，符合编曲审计） */
+    if ((role === 'inter' && b === 0) || (role === 'outro' && b === 0)) {
       // vel 0.12→0.5：0.12 让这两个音符落到 −100.9dB，等于没写。
       add('glock', c.root + 36, t0, beat * 0.9, 0.5, 0.7);
     }
@@ -752,11 +752,17 @@ export function composeJrock(opt = {}) {
           nextDeg: si + 1 < raw.length ? raw[si + 1].chord.deg
             : grid[i + 1] ? grid[i + 1].chord.deg : null,
         });
-        return { at: sg.at, deg: cc.deg, root: cc.root, q: cc.q, color: cc.color, inv: cc.inv || 0 };
+        return {
+          at: sg.at, deg: cc.deg, root: cc.root, q: cc.q, color: cc.color, inv: cc.inv || 0,
+          ...(cc.secDom ? { secDom: cc.secDom } : {}),
+          ...(cc.borrowed ? { borrowed: cc.borrowed } : {}),
+        };
       });
       const last = segs[segs.length - 1];
       return {
         bar: i, role: g.sec.role, deg: last.deg, root: last.root, q: last.q, inv: last.inv,
+        ...(last.secDom ? { secDom: last.secDom } : {}),
+        ...(last.borrowed ? { borrowed: last.borrowed } : {}),
         segs: segs.length > 1 ? segs : null,
       };
     }),

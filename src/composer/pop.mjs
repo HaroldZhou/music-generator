@@ -22,7 +22,7 @@
  *
  * 和声换成万能和弦：主歌卡农进行（1-5-6-3-4-1-4-5）、副歌 4536251、过渡 1645。
  */
-import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, rng } from './theory.mjs';
+import { SCALES, UNIVERSAL, realizeProgression, spreadProgression, chordNotes, colorChord, voiceLeadChord, secondaryDominant, borrowedChord, meterSpec, grooveFromMeter, rng } from './theory.mjs';
 import { MOTIFS, realizePhrase } from './melody.mjs';
 
 const SECTIONS = [
@@ -41,9 +41,14 @@ export function composePop(opt = {}) {
   const scaleName = opt.scale || 'minor';
   const scale = SCALES[scaleName];
   const tempo = opt.tempo || 96;
+  const meter = opt.meter || '4/4';
+  const spec = meterSpec(meter);
+  const barBeats = spec.barBeats;
+  const groove = grooveFromMeter(meter);
   const seed = opt.seed || 7;
   const r = rng(seed);
-  const beat = 60 / tempo, bar = beat * 4;
+  const beat = (spec.beats * (60 / tempo)) / barBeats;
+  const bar = beat * barBeats;
   const notes = [];
   const add = (inst, midi, start, dur, vel, pan, extra) => {
     if (midi < 0 || midi > 127) return;
@@ -67,6 +72,13 @@ export function composePop(opt = {}) {
   // "和声偏学生作业"。规则是通用的：属接主升属七、IV 加九/大七、iii/vi 加小七。
   for (let i = 0; i < grid.length; i++) {
     const g = grid[i];
+    // M03：预副歌倒数第 2 小节用 V7/V（重属）推向末小节半终止 V；尾奏第 3 小节用同主音借用
+    if (g.sec.role === 'pre' && g.b === g.sec.bars - 2) {
+      const sd = secondaryDominant(keyMidi, scale, 4, 0);
+      g.chord = { deg: 1, q: sd.quality, root: sd.root, secDom: 'V7/V' };
+    } else if (g.sec.role === 'outro' && g.b === g.sec.bars - 2) {
+      g.chord = borrowedChord(keyMidi, scaleName === 'major' ? 'iv' : 'bII');
+    }
     g.chord = colorChord(g.chord, {
       barInSec: g.b,
       role: g.sec.role || g.sec.name,
@@ -91,7 +103,7 @@ export function composePop(opt = {}) {
         motif: isChorus ? MOTIFS.lift : MOTIFS.lyric,
         scale, keyMidi,
         register: 12,
-        bars: slice.length, beat,
+        bars: slice.length, beat, barBeats, beatGroup: spec.beatGroup, compound: spec.compound,
         startTime: slice[0].t0,
         chords: slice.map(g => ({ root: g.chord.root, q: g.chord.q })),
         velBase: isChorus ? 0.6 : 0.5,
@@ -108,71 +120,80 @@ export function composePop(opt = {}) {
     }
   }
 
-  // ── 伴奏：每层一件，节奏互相错开 ──
+  // ── 伴奏：每层一件，节奏互相错开（加入声部进行与钢琴踏板） ──
+  let prevPianoVoicing = null;
+  let prevStringsVoicing = null;
   for (const g of grid) {
     const { sec, b, t0, chord: c } = g;
     const role = sec.role;
     const chorus = role === 'chorus' || role === 'chorus2';
     const verse = role === 'verse' || role === 'verse2';
     const intro = role === 'intro' || role === 'inter' || role === 'outro';
-    const chord = chordNotes(c.root, c.q);
+    prevPianoVoicing = voiceLeadChord(prevPianoVoicing, c.root, c.q, 55, 79);
+    const chord = prevPianoVoicing;
     const root = c.root;
 
-    // 和声层：钢琴。主歌切分分解（避开鼓的正拍），副歌柱式长音
+    // 和声层：钢琴。主歌切分分解（带延音踏板），副歌柱式长音
+    const pedalEnd = t0 + bar - 0.03;
     if (intro) {
-      for (let k = 0; k < 4; k++) add('piano', chord[[0, 2, 1, 2][k]], t0 + (k + 0.5) * beat, beat * 1.1, 0.3, -0.1);
+      const nIntro = Math.max(1, Math.floor(barBeats));
+      for (let k = 0; k < nIntro; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + (k + 0.5) * beat, beat * 1.1, 0.3, -0.1, { pedalEnd });
     } else if (verse) {
-      const pos = [0, 1.5, 2.5, 3.5];
-      for (let k = 0; k < 4; k++) add('piano', chord[[0, 2, 1, 2][k]], t0 + pos[k] * beat, beat * 0.85, 0.36, -0.1);
+      const pos = [0, 1.5, 2.5, 3.5].filter((p) => p < barBeats - 1e-9);
+      for (let k = 0; k < pos.length; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + pos[k] * beat, beat * 0.85, 0.36, -0.1, { pedalEnd });
     } else {
       for (const m of chord) add('piano', m, t0, bar * 0.96, 0.42, -0.1);
-      for (const m of chord) add('piano', m, t0 + 2 * beat, bar * 0.45, 0.3, -0.1);
+      if (barBeats >= 3) for (const m of chord) add('piano', m, t0 + (barBeats / 2) * beat, bar * 0.45, 0.3, -0.1);
     }
 
     // 低频层：主歌弓弦拨奏（短、木质），副歌电贝斯（长、有 sub）
     if (verse) {
       add('bass', root - 24, t0, bar * 0.5, 0.62, 0, { art: 'long', sub: false });
-      add('bass', root - 24, t0 + 2 * beat, bar * 0.45, 0.56, 0, { art: 'long', sub: false });
+      if (barBeats >= 3) add('bass', root - 24, t0 + (barBeats / 2) * beat, bar * 0.45, 0.56, 0, { art: 'long', sub: false });
     }
     if (role === 'pre' || chorus) {
       add('ebass', root - 24, t0, bar * 0.94, 0.7, 0, { art: 'long' });
       // 副歌末拍加一个上行经过音，把下一小节推起来（不每拍都动）
-      if (chorus) add('ebass', root - 24 + 7, t0 + 3.5 * beat, beat * 0.4, 0.5, 0, { art: 'short' });
+      if (chorus && barBeats >= 1.5) add('ebass', root - 24 + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.5, 0, { art: 'short' });
     }
 
     // 节奏层：鼓。主歌轻，副歌全
+    const kicks = meter === '4/4' ? [0, 2] : groove.kick;
+    const snares = meter === '4/4' ? [1, 3] : groove.snare;
     if (verse) {
-      add('drums', 36, t0, 0.12, 0.55, 0, { piece: 'kick' });
-      add('drums', 36, t0 + 2 * beat, 0.12, 0.48, 0, { piece: 'kick' });
-      for (let k = 0; k < 4; k++) add('drums', 42, t0 + (k + 0.5) * beat, 0.05, 0.16, 0.26, { piece: 'hat' });
+      for (const bt of kicks) if (bt < barBeats - 1e-9) add('drums', 36, t0 + bt * beat, 0.12, bt === 0 ? 0.55 : 0.48, 0, { piece: 'kick' });
+      for (let k = 0; k + 0.5 < barBeats - 1e-9; k++) add('drums', 42, t0 + (k + 0.5) * beat, 0.05, 0.16, 0.26, { piece: 'hat' });
     }
     if (role === 'pre' || chorus) {
-      add('drums', 36, t0, 0.12, 0.82, 0, { piece: 'kick' });
-      add('drums', 36, t0 + 2 * beat, 0.12, 0.76, 0, { piece: 'kick' });
-      add('drums', 38, t0 + beat, 0.1, 0.66, 0.04, { piece: 'snare' });
-      add('drums', 38, t0 + 3 * beat, 0.1, 0.7, 0.04, { piece: 'snare' });
-      for (let k = 0; k < 8; k++) add('drums', 42, t0 + k * beat * 0.5, 0.05, k % 2 ? 0.14 : 0.2, 0.26, { piece: 'hat' });
+      for (const bt of kicks) if (bt < barBeats - 1e-9) add('drums', 36, t0 + bt * beat, 0.12, bt === 0 ? 0.82 : 0.76, 0, { piece: 'kick' });
+      for (const bt of snares) if (bt < barBeats - 1e-9) add('drums', 38, t0 + bt * beat, 0.1, bt >= barBeats / 2 ? 0.7 : 0.66, 0.04, { piece: 'snare' });
+      for (let k = 0; k * 0.5 < barBeats - 1e-9; k++) add('drums', 42, t0 + k * beat * 0.5, 0.05, k % 2 ? 0.14 : 0.2, 0.26, { piece: 'hat' });
       if (chorus && b === 0) add('drums', 49, t0, 0.45, 0.44, -0.3, { piece: 'crash' });
     }
 
     // 铺底层：弦乐只在副歌，高八度长音（避开钢琴中频）。
     // 第一遍副歌后半段才进，第二遍全程铺满 —— 这是"渐进式进入"，不是一上来就叠满。
     const stringsIn = chorus && (role === 'chorus2' || b >= 4);
-    if (stringsIn) for (const m of chord) add('strings', m + 24, t0, bar * 0.98, 0.26, 0.3, { art: 'long' });
+    if (stringsIn) {
+      prevStringsVoicing = voiceLeadChord(prevStringsVoicing, c.root + 24, c.q, 72, 96);
+      for (const m of prevStringsVoicing) add('strings', m, t0, bar * 0.98, 0.26, 0.3, { art: 'long' });
+    } else {
+      prevStringsVoicing = null;
+    }
 
     // 节奏吉他：只在副歌，反拍 stab（与钢琴切分错开）
     if (chorus) {
-      for (const bt of [0.5, 1.5, 2.5, 3.5]) {
+      for (let bt = 0.5; bt < barBeats - 1e-9; bt += 1) {
         add('egtr', root - 12, t0 + bt * beat, beat * 0.32, 0.34, -0.42, { art: 'short' });
       }
     }
 
     // 色彩层：钟琴只在副歌第 4/8 小节点一下，极稀疏
-    if (chorus && b % 4 === 3) add('glock', chord[2] + 36, t0 + 3 * beat, beat * 0.8, 0.12, 0.4);
+    if (chorus && b % 4 === 3 && barBeats >= 1.5) add('glock', chord[2] + 36, t0 + (barBeats - 1) * beat, beat * 0.8, 0.12, 0.4);
 
     // 过门：段落最后一小节的三连音通鼓
-    if (b === sec.bars - 1 && (role === 'pre' || chorus)) {
-      for (let k = 0; k < 3; k++) add('drums', 47, t0 + (3 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.3, { piece: 'tomHigh' });
+    if (b === sec.bars - 1 && (role === 'pre' || chorus) && barBeats >= 1.5) {
+      for (let k = 0; k < 3; k++) add('drums', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.4 + k * 0.08, 0.3, { piece: 'tomHigh' });
     }
   }
 
@@ -191,9 +212,15 @@ export function composePop(opt = {}) {
 
   return {
     name: 'pop', mix: 'pop', tempo, keyMidi, scale: scaleName,
+    meter, barBeats, barSec: bar,
     // 和声网格落盘（analyze_harmony 读它）。pop 还没有和声色彩，这里如实记录，
     // 工具会报"色彩覆盖率 0%"——那正是它该报的。
-    harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.chord.deg, q: g.chord.q })),
+    harmony: grid.map((g) => ({
+      bar: g.barIdx, role: g.sec.role || g.sec.name,
+      deg: g.chord.deg, root: g.chord.root, q: g.chord.q, inv: g.chord.inv || 0,
+      ...(g.chord.secDom ? { secDom: g.chord.secDom } : {}),
+      ...(g.chord.borrowed ? { borrowed: g.chord.borrowed } : {}),
+    })),
     bars: totalBars, duration: totalBars * bar + 2.5,
     // 句尾延长 6%：流行曲的乐句需要"收"，否则每个乐句都被切平
     phrasing: { rubato: 0.06 },
