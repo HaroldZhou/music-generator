@@ -154,7 +154,8 @@ export function renderScore(score, opts) {
     } else if (stemBuf) {
       busCtx = { sr, total, lib: opts.library, out: bufFor(stemKeyOf(n)), send };
     }
-    renderNote(busCtx, n);
+    const pg = score.pieceGainOverrides && n.piece ? score.pieceGainOverrides[n.piece] : null;
+    renderNote(busCtx, pg != null ? { ...n, gain: (n.gain != null ? n.gain : 1) * pg } : n);
     done++;
     if (opts.onProgress && done % 200 === 0) {
       opts.onProgress(done / notes.length);

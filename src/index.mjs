@@ -88,6 +88,7 @@ function renderOne(score, lib, tag) {
   writeFileSync(join(OUT, `${tag}.score.json`), JSON.stringify({
     name: tag, tempo: score.tempo, barSec: score.barSec || (60 / score.tempo) * 4, mix: score.mix,
     masterOverrides: score.masterOverrides || null,
+    pieceGainOverrides: score.pieceGainOverrides || null,
     meter: score.meter || '4/4', barBeats: score.barBeats || 4,
     bars: score.bars || null,
     // 调式与主音：analyze_harmony 要靠它决定罗马数字的大小写（小调的 V 是大三）

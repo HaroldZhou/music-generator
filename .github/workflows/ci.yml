@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Theory unit tests
+        run: node tools/verify_theory.mjs
+
+      - name: Scripts and docs consistency
+        run: npm run check:scripts
+
+      - name: Composer, meter, voice-leading, and MIDI roundtrip smoke test
+        run: |
+          node --input-type=module -e "
+            import { composePop } from './src/composer/pop.mjs';
+            import { composeJrock } from './src/composer/jrock.mjs';
+            import { composeEmber } from './src/composer/ember.mjs';
+            import { composeTrap } from './src/composer/trap.mjs';
+            import { composeOrchestra } from './src/composer/orchestra.mjs';
+            import { exportMidi } from './tools/export_midi.mjs';
+            import { importMidi } from './tools/import_midi.mjs';
+            const pop34 = composePop({ seed: 42, meter: '3/4' });
+            const mid = exportMidi(pop34);
+            const rt = importMidi(mid);
+            if (rt.notes.length !== pop34.notes.length || rt.meter !== '3/4') {
+              throw new Error('MIDI roundtrip mismatch: ' + rt.notes.length + ' vs ' + pop34.notes.length + ', meter=' + rt.meter);
+            }
+            const trap34 = composeTrap({ seed: 42, meter: '3/4' });
+            const orch34 = composeOrchestra({ seed: 42, meter: '3/4' });
+            const jrock = composeJrock({ seed: 42 });
+            const ember = composeEmber({ seed: 42 });
+            if (!trap34.notes.length || !orch34.notes.length || !jrock.notes.length || !ember.notes.length) {
+              throw new Error('Empty score generated');
+            }
+            console.log('CI smoke OK:', { pop34: pop34.notes.length, rt: rt.notes.length, trap34: trap34.notes.length, orch34: orch34.notes.length, jrock: jrock.notes.length, ember: ember.notes.length });
+          "
