@@ -349,7 +349,7 @@ export function composeJrock(opt = {}) {
       for (const n of line) {
         // 钢琴在 J-Rock 里是"色彩"不是"主体"：分轨实测它比失真吉他响 1.5dB，
         // 而 500Hz 一带的能量有 76% 来自钢琴 —— 这正是整首"糊"的来源。
-        add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 0.88 });
+        add('piano', n.midi, n.start, n.dur, n.vel, -0.10, { role: 'melody', hp: 180, gain: 1.30 });
       }
 
       /* ── 对位层：v1.37 从 jrock 撤除 ──
@@ -493,7 +493,7 @@ export function composeJrock(opt = {}) {
         // 低通到 1.5kHz 只留基频和前几个谐波，质心回到 282，500–1kHz 从 9.0% 降到 8.2%。
         // 最后一格换成导音，指向上方半音（下一小节的根音）——句尾的"推"
         add('ebass', isLast ? appr : pool[k % pool.length], t0 + bassSteps[k] * beat, beat * 0.44,
-          (hook ? 0.8 : 0.7) * acc, 0, { art: 'long', gain: 2.90, cab: 1500 });
+          (hook ? 0.8 : 0.7) * acc, 0, { art: 'long', gain: 1.85, cab: 1500 });
       }
       // M12：跟底鼓起音。副歌的底鼓有 0.75 / 3.25 两个十六分推点，原来贝斯不跟，
       // 于是"鼓推一下、低频不动"。摇滚里这两下是低频的推进感来源，补上。
@@ -503,7 +503,7 @@ export function composeJrock(opt = {}) {
         const cc = chordAtBeat(bt);
         const root = chordNotes(cc.root, cc.q, 0, cc.inv || 0)[0] - 12;
         add('ebass', root, t0 + bt * beat, beat * 0.22, (hook ? 0.8 : 0.7) * 0.9, 0,
-          { art: 'long', gain: 2.90, cab: 1500 });
+          { art: 'long', gain: 1.85, cab: 1500 });
       }
     }
 
@@ -549,10 +549,10 @@ export function composeJrock(opt = {}) {
       // v1.41：显式 panAbs + ampBus。此前 egtr 注册表 pan=-0.32 导致右轨 0.72×0.4-0.32=-0.032（几乎居中），
       // 现在真正对称摆到 ±0.76，并让三根弦先汇总到电吉他总线再过非对称音箱/4×12箱体模型。
       for (const m of power) {
-        add('egtr', m, t0 + bt * beat, dur, vel, -0.64,
-          { art: 'long', hp: 190, drive, cab: 5900, gain: 0.92, panAbs: true, ampBus: true });
-        add('egtr', m, t0 + bt * beat + 0.016, dur, vel * 0.86, 0.64,
-          { art: 'long', hp: 215, drive, cab: 5400, gain: 0.92, cents: 6, panAbs: true, ampBus: true });
+        add('egtr', m, t0 + bt * beat, dur, vel, -0.46,
+          { art: 'long', hp: 190, drive, cab: 6000, gain: 1.20, panAbs: true, ampBus: true });
+        add('egtr', m, t0 + bt * beat + 0.016, dur, vel * 0.86, 0.46,
+          { art: 'long', hp: 215, drive, cab: 5600, gain: 1.20, cents: 6, panAbs: true, ampBus: true });
       }
     }
 
@@ -739,6 +739,8 @@ export function composeJrock(opt = {}) {
 
   return {
     name: 'jrock', mix: 'rock', tempo, keyMidi: KEY, scale: 'major',
+    // v1.43 混音再平衡：收低底鼓独占度、抬高军鼓与踩镲存在感，配合钢琴/吉他前景化
+    pieceGainOverrides: { kick: 0.72, snare: 1.50, hat: 1.15, openhat: 1.15 },
     // 拍号（v1.23）：barSec 由 beats × 60/tempo 决定，不再是 4×beat。
     // 落盘是为了让 renderer 的段落自动化、MIDI 的拍号 meta、verify 的检查都读同一处。
     meter, barBeats, barSec: bar,

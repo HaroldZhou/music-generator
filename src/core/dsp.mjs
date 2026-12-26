@@ -106,18 +106,18 @@ export function processGuitarAmpCab(buf, driveCurve, sr) {
   // 左右声道略微错开的箱体频响（模拟双轨双麦拾音）
   const cabSpecs = [
     {
-      preHp: 145, preMidF: 1050, preMidDb: 4.0,
-      boxF: 340, boxDb: -3.0,
-      presF: 2150, presDb: 5.8,
-      biteF: 3950, biteDb: 4.5,
-      lpF: 5900,
+      preHp: 145, preMidF: 1050, preMidDb: 1.5,
+      boxF: 780, boxDb: -3.5,
+      presF: 2250, presDb: 4.5,
+      biteF: 3950, biteDb: 5.0,
+      lpF: 6000,
     },
     {
-      preHp: 160, preMidF: 1180, preMidDb: 4.0,
-      boxF: 395, boxDb: -3.0,
-      presF: 2380, presDb: 5.2,
-      biteF: 3650, biteDb: 4.2,
-      lpF: 5400,
+      preHp: 160, preMidF: 1180, preMidDb: 1.5,
+      boxF: 880, boxDb: -3.5,
+      presF: 2450, presDb: 4.0,
+      biteF: 3650, biteDb: 4.6,
+      lpF: 5600,
     },
   ];
 

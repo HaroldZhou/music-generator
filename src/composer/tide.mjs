@@ -264,7 +264,7 @@ export function composeTide(opt = {}) {
           tones[1] ?? tones[0] + 4, tones[2] ?? tones[0] + 7];
         const acc = k === 0 ? 1.0 : k === 3 ? 0.9 : last ? 0.82 : 0.86;
         add('ebass', last ? appr : pool[k % pool.length], t0 + steps[k] * beat, beat * 0.46,
-          (hook ? 0.72 : 0.62) * acc, 0, { art: 'long', gain: 2.15, cab: 1400 });
+          (hook ? 0.72 : 0.62) * acc, 0, { art: 'long', gain: 1.20, cab: 1400 });
       }
     }
 
@@ -303,8 +303,8 @@ export function composeTide(opt = {}) {
         const durSec = ((endAt - sg.at) / barBeats) * bar * 0.96;
         prevStrVoicing = voiceLeadChord(prevStrVoicing, sg.chord.root, triadOf(sg.chord.q), 50, 74);
         for (const m of prevStrVoicing) {
-          add('strings', m, t0 + sg.at * beat, durSec, hook ? 0.42 : 0.3, 0.2, { art: 'long', hp: 300, gain: 3.4 });
-          if (hook) add('strings', m + 12, t0 + sg.at * beat, durSec, 0.3, 0.28, { art: 'long', hp: 240, gain: 2.4 });
+          add('strings', m, t0 + sg.at * beat, durSec, hook ? 0.42 : 0.3, 0.2, { art: 'long', hp: 300, gain: 7.5 });
+          if (hook) add('strings', m + 12, t0 + sg.at * beat, durSec, 0.3, 0.28, { art: 'long', hp: 240, gain: 5.5 });
         }
       }
     } else {
@@ -315,7 +315,7 @@ export function composeTide(opt = {}) {
     if (hook || role === 'bridge') {
       prevPadVoicing = voiceLeadChord(prevPadVoicing, c.root + 12, c.q, 60, 84);
       for (const m of prevPadVoicing) {
-        add('pad', m, t0, bar * 0.96, 0.32, 0.3, { art: 'long', gain: 0.34, hp: 380 });
+        add('pad', m, t0, bar * 0.96, 0.32, 0.3, { art: 'long', gain: 0.90, hp: 380 });
       }
     } else {
       prevPadVoicing = null;
@@ -336,7 +336,7 @@ export function composeTide(opt = {}) {
       // （实测 0.55 只降 0.1dB），所以唯一的电平杠杆是**减少击打次数**——
       // 一小节 3 下改成 1 下，能量降到 1/3，同时保住 sub 层。
       for (const bt of groove.kick) {
-        add('bd', 33, t0 + bt * beat, 0.55, hook ? 0.72 : 0.58, 0, { gain: 6.5 });
+        add('bd', 33, t0 + bt * beat, 0.55, hook ? 0.72 : 0.58, 0, { gain: 4.0 });
       }
       // 不用套鼓 kick：它的电平只由全局 piece.gain 决定（vel 只选力度层，
       // 实测 vel 0.5→0.2 电平只降 0.1dB），在抒情曲里必然过响。

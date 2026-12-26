@@ -229,7 +229,7 @@ export function composeEmber(opt = {}) {
     if (hook) {
       prevStrVoicing = voiceLeadChord(prevStrVoicing, c.root + 24, triadOf(c.q), 64, 92);
       for (const m of prevStrVoicing) {
-        add('strings', m, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 3.2 });
+        add('strings', m, t0, bar * 0.97, 0.5, 0.4, { art: 'long', hp: 220, gain: 5.0 });
       }
     } else {
       prevStrVoicing = null;
@@ -238,7 +238,7 @@ export function composeEmber(opt = {}) {
     if (hook || role === 'bridge') {
       prevPadVoicing = voiceLeadChord(prevPadVoicing, c.root + 12, c.q, 60, 84);
       for (const m of prevPadVoicing) {
-        add('pad', m, t0, bar * 0.96, 0.36, 0.45, { art: 'long', gain: 0.42, hp: 260 });
+        add('pad', m, t0, bar * 0.96, 0.36, 0.45, { art: 'long', gain: 0.70, hp: 260 });
       }
     } else {
       prevPadVoicing = null;
@@ -270,7 +270,7 @@ export function composeEmber(opt = {}) {
   return {
     name: 'ember', mix: 'orch', tempo, keyMidi: KEY, scale: 'minor',
     masterOverrides: { targetLufs: -15.5, truePeakDb: -1.0 },
-    pieceGainOverrides: { kick: 0.60 },
+    pieceGainOverrides: { kick: 0.45, snare: 1.25 },
     meter, barBeats, barSec: bar,
     fills: fillLog,
     harmony: grid.map((g, i) => {

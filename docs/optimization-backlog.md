@@ -3565,5 +3565,27 @@ pop 的稀疏段落里钢琴比原来低 6–8dB，LRA 从 16 直接飙到 **28.
 
 ### 45.5 仍然没做
 
-- 2–4kHz 泛音差距（5.8%/1.3% vs 参照 9.7%/4.4%）仍需鼓/镲/吉他源采样升级或激励器门禁；
+- 4kHz 泛音差距（2.6% vs 参照 4.4%）与频谱平坦度仍需鼓/镲/吉他源采样升级进一步收紧；
 - `jrock` `analyze_density`（v1.35 刻意将 chorus2/3 踩镲退回 8 分以让位音色，需确认是否调整目标口径）。
+
+---
+
+## 46. v1.43（2026-12-26）：全曲目分轨混音再平衡（从“贝斯底鼓独占”回到前景平衡）
+
+### 46.1 起因
+
+用户试听 `jrock_key52.wav` 后反馈“乐器之间不太平衡，贝斯存在感过强”。逐首运行 `export_stems.mjs --no-write --no-midi` 审计发现五首曲目均存在严重失衡：
+- `jrock`：`ebass` −19.4 dBFS 比 `egtr`（−25.4）、`piano`（−27.2）、`snare`（−27.5）响 6–8 dB（v1.11 遗留 `gain: 2.90`）。
+- `pop`：`drums_kick` 独占 **74.7%** 能量；主歌旋律 `epiano` −47.6 dBFS（0.2%）、主歌贝斯 `bass` −59.9 dBFS（0.0%）、`strings` −57.0 dBFS（0.0%）。
+- `trap`：`trapkit_tomHigh` 因 drumkit 无此件输出 **−180.0 dBFS** 静音；踩镲 −59 dBFS、`organ` −56.8 dBFS、`erhu` −84.6 dBFS。
+- `tide`：`ebass`（36.0%）压过主旋律 `piano`（26.1%），`strings`/`pad` 仅 0.4–0.5%。
+
+### 46.2 改动与结果
+
+- **电吉他箱体去鼻音**（`src/core/dsp.mjs`）：`preMidDb 4.0→1.5`、中频陷波移至 `780/880Hz −3.5dB`，保留 2.2–4kHz 临场感；`MIX.rock.master.width 1.18→1.0`、`egtr pan ±0.64→±0.46`。
+- **`jrock.mjs`**：`ebass 2.90→1.85`、`egtr 0.92→1.20`、`piano 0.88→1.30`，`pieceGainOverrides: { kick: 0.72, snare: 1.50, hat: 1.15, openhat: 1.15 }`。
+  - 分轨：`ebass` −23.7、`piano` −24.2、`snare` −25.3、`egtr` −25.7（四者收敛在 **2.0 dB** 内！）。
+  - 对比 RADWIMPS：谱质心 741→**1061Hz**（991）、500Hz **14.6%**（=14.6%）、2kHz 5.8%→**10.3%**（9.7%）、4kHz 1.3%→**2.6%**（4.4%）、8kHz **1.2%**（1.3%）、相关度 **0.61**（0.68）、抵消 **−155.2 dBFS**。
+- **`pop.mjs`**：`pieceGainOverrides: { kick: 0.55, snare: 1.9, hat: 3.5, tomHigh: 1.8 }`，抬高 `epiano`（6.0）、`bass`（12.0）、`piano`（1.45）、`egtr`（3.2）、`strings`（5.5），收 `lead`（0.58）。`pop` 首次精准命中 **−14.5 LUFS**（原 −15.4），`kick` 74.7%→**37.8%**，`epiano` 0.2%→**12.6%**，`bass` 0.0%→**2.9%**。
+- **`trap.mjs`**：修复 `tomHigh`→`tomLow`（−180→−47.4 dBFS），`pieceGainOverrides: { kick: 0.90, snare: 2.2, hat: 4.5, openhat: 4.0, crash: 2.2 }`，收 `eight08`（0.42）并抬高 `xiao`/`guzheng`/`ebass`/`organ`/`harp`/`cp80`/`erhu`。
+- **`tide.mjs` / `ember.mjs`**：收 `ebass`/`bd`/`kick`，抬高 `strings`/`pad`；`tide` 中 `piano` 成为第一声部（40.8%）。

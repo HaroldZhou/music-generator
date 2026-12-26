@@ -132,7 +132,7 @@ export function composeTrap(opt = {}) {
         r, phraseIndex: phraseNo, isChorus: isHook,
       });
       const inst = isHook ? 'guzheng' : 'xiao';
-      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, isHook ? -0.55 : -0.3, { art: 'long', role: 'melody' });
+      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, isHook ? -0.55 : -0.3, { art: 'long', role: 'melody', gain: isHook ? 1.4 : 1.8 });
       phraseNo++;
     }
   }
@@ -152,29 +152,29 @@ export function composeTrap(opt = {}) {
       const maxSteps = Math.max(1, Math.round(barBeats * 2));
       const n = Math.min(maxSteps, (role === 'break' || role === 'intro' || role === 'outro') ? 4 : 8);
       const v = role === 'intro' || role === 'outro' ? 0.26 : 0.32;
-      for (let k = 0; k < n; k++) add('guzheng', chord[pos[k] % chord.length], t0 + k * beat * 0.5, beat * 0.8, v, -1.0);
+      for (let k = 0; k < n; k++) add('guzheng', chord[pos[k] % chord.length], t0 + k * beat * 0.5, beat * 0.8, v, -1.0, { gain: 1.4 });
     }
 
     // 铺底层：管风琴，低八度长音
     if (role === 'intro' || role === 'break' || role === 'bridge' || hook || role === 'outro') {
-      for (const m of chord) add('organ', m - 12, t0, bar * 0.98, hook ? 0.26 : 0.22, 1.0, { art: 'long' });
+      for (const m of chord) add('organ', m - 12, t0, bar * 0.98, hook ? 0.26 : 0.22, 1.0, { art: 'long', gain: 3.5 });
     }
 
     // 节奏音：唢呐 stab
     if (verse) {
-      for (const bt of [1.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[1], t0 + bt * beat, beat * 0.4, 0.24, 1.0, { art: 'short' });
+      for (const bt of [1.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[1], t0 + bt * beat, beat * 0.4, 0.24, 1.0, { art: 'short', gain: 1.0 });
     }
     if (hook) {
-      for (const bt of [0, 1.5, 2.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[0] + 12, t0 + bt * beat, beat * 0.35, 0.34, 1.0, { art: 'short' });
+      for (const bt of [0, 1.5, 2.5, 3.5]) if (bt < barBeats - 1e-9) add('suona', chord[0] + 12, t0 + bt * beat, beat * 0.35, 0.34, 1.0, { art: 'short', gain: 1.0 });
     }
 
     // 低频层：主歌电贝斯、副歌 808 —— 二选一，绝不同时
     if (verse || role === 'pre') {
-      add('ebass', bass, t0, bar * 0.9, 0.68, 0, { art: 'long' });
-      if (b % 2 === 1 && barBeats >= 1.5) add('ebass', bass + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.46, 0, { art: 'short' });
+      add('ebass', bass, t0, bar * 0.9, 0.68, 0, { art: 'long', gain: 2.2 });
+      if (b % 2 === 1 && barBeats >= 1.5) add('ebass', bass + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.46, 0, { art: 'short', gain: 2.2 });
     }
     if (hook || role === 'bridge') {
-      add('eight08', bass, t0, bar * 0.85, 0.5, 0, { art: 'long' });
+      add('eight08', bass, t0, bar * 0.85, 0.5, 0, { art: 'long', gain: 0.42 });
     }
 
     // 节奏层：鼓
@@ -198,23 +198,23 @@ export function composeTrap(opt = {}) {
     }
     if (role === 'break' && b >= 2) {
       const nTom = Math.min(4, Math.max(1, Math.floor(barBeats)));
-      for (let k = 0; k < nTom; k++) add('trapkit', 47, t0 + k * beat, 0.08, 0.26 + k * 0.06, 0.26, { piece: 'tomHigh' });
+      for (let k = 0; k < nTom; k++) add('trapkit', 47, t0 + k * beat, 0.08, 0.26 + k * 0.06, 0.26, { piece: 'tomLow' });
     }
 
     // 色彩层：极稀疏。二胡只在最后一遍副歌，钟琴只点小节末
-    if (role === 'hook3' && b % 4 === 2) add('erhu', chord[2] + 24, t0 + (barBeats / 2) * beat, beat * 1.5, 0.18, 0.95, { art: 'long' });
+    if (role === 'hook3' && b % 4 === 2) add('erhu', chord[2] + 24, t0 + (barBeats / 2) * beat, beat * 1.5, 0.18, 0.95, { art: 'long', gain: 4.5 });
     if (hook && b % 2 === 1 && barBeats >= 1.5) add('glock', chord[2] + 36, t0 + (barBeats - 1) * beat, beat * 0.7, 0.1, 1.0);
 
     // 竖琴/电钢：只在 break 与 outro 换色彩
     if (role === 'break' || role === 'outro') {
       const nHarp = Math.min(4, Math.max(1, Math.floor(barBeats)));
-      for (let k = 0; k < nHarp; k++) add('harp', chord[[1, 2, 1, 0][k]] + 12, t0 + k * beat, beat * 0.8, 0.16, 1.0);
+      for (let k = 0; k < nHarp; k++) add('harp', chord[[1, 2, 1, 0][k]] + 12, t0 + k * beat, beat * 0.8, 0.16, 1.0, { gain: 4.5 });
     }
-    if (role === 'break' && b % 2 === 1) add('cp80', chord[2] + 24, t0, beat * 1.1, 0.16, 0.65, { art: 'hit' });
+    if (role === 'break' && b % 2 === 1) add('cp80', chord[2] + 24, t0, beat * 1.1, 0.16, 0.65, { art: 'hit', gain: 4.0 });
 
-    // 过门
+    // 过门（trapkit 无 tomHigh，改用 tomLow 避免 −180dB 静音）
     if (b === sec.bars - 1 && (role === 'pre' || hook) && barBeats >= 1.5) {
-      for (let k = 0; k < 3; k++) add('trapkit', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.36 + k * 0.08, 0.26, { piece: 'tomHigh' });
+      for (let k = 0; k < 3; k++) add('trapkit', 47, t0 + (barBeats - 1 + k * 0.33) * beat, 0.08, 0.36 + k * 0.08, 0.26, { piece: 'tomLow' });
     }
   }
 
@@ -227,6 +227,7 @@ export function composeTrap(opt = {}) {
 
   return {
     name: 'trap', mix: 'wide', tempo, keyMidi: KEY, scale: 'pentatonicYu',
+    pieceGainOverrides: { kick: 0.90, snare: 2.2, hat: 4.5, openhat: 4.0, crash: 2.2 },
     meter, barBeats, barSec: bar,
     harmony: grid.map((g) => ({ bar: g.barIdx, role: g.sec.role || g.sec.name, deg: g.chord.deg, q: g.chord.q })),
     bars: cursor, duration: cursor * bar + 3,

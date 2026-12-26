@@ -115,7 +115,8 @@ export function composePop(opt = {}) {
       // 曲风校验判为"混入别的曲风的身份证乐器"，听感也偏新世纪。
       const inst = isChorus ? 'lead' : 'epiano';
       const pan = isChorus ? 0.12 : -0.16;
-      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, pan, { art: 'long' });
+      const gMel = isChorus ? 0.58 : 6.0;
+      for (const n of line) add(inst, n.midi, n.start, n.dur, n.vel, pan, { art: 'long', gain: gMel });
       phraseNo++;
     }
   }
@@ -137,24 +138,24 @@ export function composePop(opt = {}) {
     const pedalEnd = t0 + bar - 0.03;
     if (intro) {
       const nIntro = Math.max(1, Math.floor(barBeats));
-      for (let k = 0; k < nIntro; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + (k + 0.5) * beat, beat * 1.1, 0.3, -0.1, { pedalEnd });
+      for (let k = 0; k < nIntro; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + (k + 0.5) * beat, beat * 1.1, 0.3, -0.1, { pedalEnd, gain: 1.45 });
     } else if (verse) {
       const pos = [0, 1.5, 2.5, 3.5].filter((p) => p < barBeats - 1e-9);
-      for (let k = 0; k < pos.length; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + pos[k] * beat, beat * 0.85, 0.36, -0.1, { pedalEnd });
+      for (let k = 0; k < pos.length; k++) add('piano', chord[[0, 2, 1, 2][k % chord.length]], t0 + pos[k] * beat, beat * 0.85, 0.36, -0.1, { pedalEnd, gain: 1.45 });
     } else {
-      for (const m of chord) add('piano', m, t0, bar * 0.96, 0.42, -0.1);
-      if (barBeats >= 3) for (const m of chord) add('piano', m, t0 + (barBeats / 2) * beat, bar * 0.45, 0.3, -0.1);
+      for (const m of chord) add('piano', m, t0, bar * 0.96, 0.42, -0.1, { gain: 1.45 });
+      if (barBeats >= 3) for (const m of chord) add('piano', m, t0 + (barBeats / 2) * beat, bar * 0.45, 0.3, -0.1, { gain: 1.45 });
     }
 
     // 低频层：主歌弓弦拨奏（短、木质），副歌电贝斯（长、有 sub）
     if (verse) {
-      add('bass', root - 24, t0, bar * 0.5, 0.62, 0, { art: 'long', sub: false });
-      if (barBeats >= 3) add('bass', root - 24, t0 + (barBeats / 2) * beat, bar * 0.45, 0.56, 0, { art: 'long', sub: false });
+      add('bass', root - 24, t0, bar * 0.5, 0.62, 0, { art: 'long', sub: false, gain: 12.0 });
+      if (barBeats >= 3) add('bass', root - 24, t0 + (barBeats / 2) * beat, bar * 0.45, 0.56, 0, { art: 'long', sub: false, gain: 12.0 });
     }
     if (role === 'pre' || chorus) {
-      add('ebass', root - 24, t0, bar * 0.94, 0.7, 0, { art: 'long' });
+      add('ebass', root - 24, t0, bar * 0.94, 0.7, 0, { art: 'long', gain: 1.4 });
       // 副歌末拍加一个上行经过音，把下一小节推起来（不每拍都动）
-      if (chorus && barBeats >= 1.5) add('ebass', root - 24 + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.5, 0, { art: 'short' });
+      if (chorus && barBeats >= 1.5) add('ebass', root - 24 + 7, t0 + (barBeats - 0.5) * beat, beat * 0.4, 0.5, 0, { art: 'short', gain: 1.4 });
     }
 
     // 节奏层：鼓。主歌轻，副歌全
@@ -176,7 +177,7 @@ export function composePop(opt = {}) {
     const stringsIn = chorus && (role === 'chorus2' || b >= 4);
     if (stringsIn) {
       prevStringsVoicing = voiceLeadChord(prevStringsVoicing, c.root + 24, c.q, 72, 96);
-      for (const m of prevStringsVoicing) add('strings', m, t0, bar * 0.98, 0.26, 0.3, { art: 'long' });
+      for (const m of prevStringsVoicing) add('strings', m, t0, bar * 0.98, 0.26, 0.3, { art: 'long', gain: 5.5 });
     } else {
       prevStringsVoicing = null;
     }
@@ -184,7 +185,7 @@ export function composePop(opt = {}) {
     // 节奏吉他：只在副歌，反拍 stab（与钢琴切分错开）
     if (chorus) {
       for (let bt = 0.5; bt < barBeats - 1e-9; bt += 1) {
-        add('egtr', root - 12, t0 + bt * beat, beat * 0.32, 0.34, -0.42, { art: 'short' });
+        add('egtr', root - 12, t0 + bt * beat, beat * 0.32, 0.34, -0.42, { art: 'short', gain: 3.2 });
       }
     }
 
@@ -212,6 +213,7 @@ export function composePop(opt = {}) {
 
   return {
     name: 'pop', mix: 'pop', tempo, keyMidi, scale: scaleName,
+    pieceGainOverrides: { kick: 0.55, snare: 1.9, hat: 3.5, tomHigh: 1.8 },
     meter, barBeats, barSec: bar,
     // 和声网格落盘（analyze_harmony 读它）。pop 还没有和声色彩，这里如实记录，
     // 工具会报"色彩覆盖率 0%"——那正是它该报的。
